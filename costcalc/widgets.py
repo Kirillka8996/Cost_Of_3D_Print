@@ -1,0 +1,533 @@
+"""Переиспользуемые виджеты: карточки, поля ввода, тумблеры, переключатели."""
+
+from __future__ import annotations
+
+from typing import Sequence
+
+from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtWidgets import (
+    QButtonGroup,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QSizePolicy,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from .models import parse_number
+from .theme import box_scale, current_palette, current_scale
+
+
+def scaled(value: float) -> int:
+    """Масштабирует отступ под текущий масштаб интерфейса."""
+    return max(1, round(value * box_scale()))
+
+
+class Divider(QFrame):
+    """Тонкая горизонтальная линия."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("divider")
+        self.setFrameShape(QFrame.HLine)
+        self.setFixedHeight(1)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+
+
+class Card(QFrame):
+    """Карточка с заголовком и контейнером для содержимого."""
+
+    def __init__(
+        self,
+        title: str = "",
+        hint: str = "",
+        accent: bool = False,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setObjectName("cardAccent" if accent else "card")
+        self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(scaled(20), scaled(18), scaled(20), scaled(20))
+        outer.setSpacing(scaled(6))
+
+        if title:
+            self.title_label = QLabel(title)
+            self.title_label.setObjectName("cardTitle")
+            outer.addWidget(self.title_label)
+        if hint:
+            self.hint_label = QLabel(hint)
+            self.hint_label.setObjectName("cardHint")
+            self.hint_label.setWordWrap(True)
+            outer.addWidget(self.hint_label)
+
+        self.content = QVBoxLayout()
+        self.content.setContentsMargins(0, scaled(6), 0, 0)
+        self.content.setSpacing(scaled(12))
+        outer.addLayout(self.content)
+
+    def add(self, widget: QWidget, stretch: int = 0) -> QWidget:
+        self.content.addWidget(widget, stretch)
+        return widget
+
+    def add_layout(self, layout: QHBoxLayout | QVBoxLayout) -> None:
+        self.content.addLayout(layout)
+
+    def add_stretch(self) -> None:
+        self.content.addStretch(1)
+
+    def refresh_scale(self) -> None:
+        """Пересчитывает отступы карточки под текущий масштаб интерфейса."""
+        layout = self.layout()
+        if layout is not None:
+            layout.setContentsMargins(scaled(20), scaled(18), scaled(20), scaled(20))
+            layout.setSpacing(scaled(6))
+        self.content.setContentsMargins(0, scaled(6), 0, 0)
+        self.content.setSpacing(scaled(12))
+
+
+class AmountField(QWidget):
+    """Поле ввода числа с подписью единицы измерения."""
+
+    valueChanged = Signal(float)
+
+    def __init__(
+        self,
+        suffix: str = "",
+        placeholder: str = "0",
+        large: bool = False,
+        max_width: int | None = None,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setObjectName("amountFieldLarge" if large else "amountField")
+        self._value = 0.0
+        self._suffix = suffix
+        self._placeholder = placeholder
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(scaled(6))
+
+        self.edit = QLineEdit()
+        self.edit.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.edit.setPlaceholderText(placeholder)
+        self.edit.setInputMethodHints(Qt.ImhFormattedNumbersOnly)
+        self.edit.setMinimumWidth(48)
+        self.edit.textChanged.connect(self._on_text_changed)
+        layout.addWidget(self.edit, 1)
+
+        self.suffix_label = QLabel(suffix)
+        self.suffix_label.setObjectName("fieldSuffix")
+        self.suffix_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        layout.addWidget(self.suffix_label, 0)
+
+        self._max_width = max_width
+        self.setMinimumWidth(110 if large else 96)
+        self.refresh_scale()
+
+    def refresh_scale(self) -> None:
+        """Пересчитывает размеры поля под текущий масштаб интерфейса."""
+        self.edit.setMinimumWidth(int(48 * max(0.8, current_scale())))
+        if self._max_width:
+            self.setMaximumWidth(scaled(self._max_width))
+        else:
+            self.setMaximumWidth(16777215)
+
+    def _on_text_changed(self, text: str) -> None:
+        value = parse_number(text)
+        if abs(value - self._value) > 1e-12:
+            self._value = value
+            self.valueChanged.emit(value)
+
+    def value(self) -> float:
+        return parse_number(self.edit.text())
+
+    def setValue(self, value: float) -> None:
+        value = max(0.0, float(value or 0.0))
+        text = _trim_number(value)
+        if self.edit.text() == text and abs(value - self._value) < 1e-12:
+            return
+        self._value = value
+        self.edit.blockSignals(True)
+        self.edit.setText(text)
+        self.edit.blockSignals(False)
+        self.valueChanged.emit(value)
+
+    def isEmpty(self) -> bool:
+        return not self.edit.text().strip()
+
+    def setSuffix(self, suffix: str) -> None:
+        self._suffix = suffix
+        self.suffix_label.setText(suffix)
+
+    def suffix(self) -> str:
+        return self._suffix
+
+    def setPlaceholderText(self, text: str) -> None:
+        self._placeholder = text
+        self.edit.setPlaceholderText(text)
+
+    def clear(self) -> None:
+        self.edit.blockSignals(True)
+        self.edit.clear()
+        self.edit.blockSignals(False)
+        if self._value != 0.0:
+            self._value = 0.0
+            self.valueChanged.emit(0.0)
+
+
+def _trim_number(value: float) -> str:
+    """Аккуратное представление числа без лишних нулей."""
+    if abs(value - round(value)) < 1e-9:
+        return str(int(round(value)))
+    return f"{value:.2f}".rstrip("0").rstrip(".")
+
+
+def fit_labels(widget: QWidget) -> None:
+    """Задаёт подписям минимальную высоту по метрикам шрифта.
+
+    Нужно после смены стилей или масштаба: Qt кэширует sizeHint подписи,
+    и крупный или переносимый текст может обрезаться по высоте.
+    """
+    for label in widget.findChildren(QLabel):
+        if not label.text().strip():
+            continue
+        height = label.fontMetrics().height()
+        if label.wordWrap() and label.width() > 0:
+            height = max(height, label.heightForWidth(label.width()))
+        label.setMinimumHeight(height)
+
+
+def label_block(label: str, hint: str = "") -> QVBoxLayout:
+    """Вертикальный блок из подписи и пояснения."""
+    block = QVBoxLayout()
+    block.setSpacing(scaled(2))
+    title = QLabel(label)
+    title.setObjectName("fieldLabel")
+    block.addWidget(title)
+    if hint:
+        hint_label = QLabel(hint)
+        hint_label.setObjectName("hint")
+        hint_label.setWordWrap(True)
+        block.addWidget(hint_label)
+    return block
+
+
+class FieldRow(QWidget):
+    """Строка настроек: подпись, пояснение и поле справа."""
+
+    def __init__(
+        self,
+        label: str,
+        field: QWidget,
+        hint: str = "",
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(scaled(16))
+        layout.addLayout(label_block(label, hint), 1)
+
+        self.field = field
+        layout.addWidget(field, 0, Qt.AlignVCenter)
+
+    def setEnabled(self, enabled: bool) -> None:  # noqa: N802 - совместимость с Qt
+        super().setEnabled(enabled)
+        self.field.setEnabled(enabled)
+
+    def refresh_scale(self) -> None:
+        """Пересчитывает отступы строки под текущий масштаб интерфейса."""
+        self.layout().setSpacing(scaled(16))
+
+
+class ToggleRow(QWidget):
+    """Строка с текстом и переключателем справа."""
+
+    def __init__(self, label: str, hint: str = "", parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(scaled(16))
+        layout.addLayout(label_block(label, hint), 1)
+
+        self.switch = Switch()
+        layout.addWidget(self.switch, 0, Qt.AlignVCenter)
+
+    def refresh_scale(self) -> None:
+        """Пересчитывает отступы строки под текущий масштаб интерфейса."""
+        self.layout().setSpacing(scaled(16))
+
+
+class Switch(QWidget):
+    """Переключатель в стиле iOS с собственной отрисовкой."""
+
+    toggled = Signal(bool)
+
+    TRACK_W = 46
+    TRACK_H = 26
+    KNOB = 20
+
+    def __init__(self, checked: bool = False, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._checked = checked
+        self._hover = False
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setFixedSize(self.sizeHint())
+
+    # -- состояние -------------------------------------------------------
+    def isChecked(self) -> bool:  # noqa: N802 - совместимость с Qt
+        return self._checked
+
+    def setChecked(self, checked: bool) -> None:  # noqa: N802
+        checked = bool(checked)
+        if checked == self._checked:
+            return
+        self._checked = checked
+        self.update()
+        self.toggled.emit(checked)
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        scale = current_scale()
+        return QSize(round(self.TRACK_W * scale), round(self.TRACK_H * scale))
+
+    def refresh_scale(self) -> None:
+        """Применяет текущий масштаб интерфейса к размеру переключателя."""
+        self.setFixedSize(self.sizeHint())
+        self.update()
+
+    # -- события ---------------------------------------------------------
+    def enterEvent(self, event) -> None:  # noqa: N802
+        self._hover = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        self._hover = False
+        self.update()
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.LeftButton:
+            self.setChecked(not self._checked)
+        super().mousePressEvent(event)
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        if event.key() in (Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter):
+            self.setChecked(not self._checked)
+            return
+        super().keyPressEvent(event)
+
+    # -- отрисовка -------------------------------------------------------
+    def paintEvent(self, event) -> None:  # noqa: N802
+        palette = current_palette()
+        track = QColor(palette["accent"] if self._checked else palette["border_strong"])
+        if not self._checked and self._hover:
+            track = QColor(palette["text_faint"])
+
+        scale = current_scale()
+        radius = self.height() / 2
+        knob = max(10, round(self.KNOB * scale))
+        margin = max(3, round(3 * scale))
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(track)
+        painter.drawRoundedRect(0, 0, self.width(), self.height(), radius, radius)
+
+        knob_color = QColor(palette["surface"] if self._checked else "#ffffff")
+        knob_x = (self.width() - knob - margin) if self._checked else margin
+        painter.setBrush(knob_color)
+        painter.drawEllipse(knob_x, (self.height() - knob) // 2, knob, knob)
+
+        if self.hasFocus():
+            pen = QPen(QColor(palette["accent"]))
+            pen.setWidth(2)
+            painter.setPen(pen)
+            painter.setBrush(Qt.NoBrush)
+            painter.drawRoundedRect(1, 1, self.width() - 2, self.height() - 2, radius, radius)
+        painter.end()
+
+
+class SegmentedControl(QWidget):
+    """Сегментированный переключатель (вклад-подобный)."""
+
+    currentIndexChanged = Signal(int)
+
+    def __init__(self, options: Sequence[str], current: int = 0, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("segmented")
+        margin = scaled(3)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(margin, margin, margin, margin)
+        layout.setSpacing(margin)
+
+        self._group = QButtonGroup(self)
+        self._group.setExclusive(True)
+        self._buttons: list[QToolButton] = []
+        self._index = 0
+
+        for index, option in enumerate(options):
+            button = QToolButton(self)
+            button.setObjectName("segmentButton")
+            button.setText(option)
+            button.setCheckable(True)
+            button.setCursor(Qt.PointingHandCursor)
+            button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            button.clicked.connect(
+                lambda checked=False, i=index: self._on_clicked(i, checked)
+            )
+            self._group.addButton(button, index)
+            layout.addWidget(button)
+            self._buttons.append(button)
+
+        self._max_width = 0
+        self.setCurrentIndex(current)
+
+    def setMaxWidth(self, width: int) -> None:  # noqa: N802 - базовая ширина до масштаба
+        self._max_width = int(width)
+        self.refresh_scale()
+
+    def refresh_scale(self) -> None:
+        """Пересчитывает отступы и ширину под текущий масштаб интерфейса."""
+        layout = self.layout()
+        margin = scaled(3)
+        if layout is not None:
+            layout.setContentsMargins(margin, margin, margin, margin)
+            layout.setSpacing(margin)
+        if self._max_width:
+            self.setMaximumWidth(scaled(self._max_width))
+        else:
+            self.setMaximumWidth(16777215)
+
+    def _on_clicked(self, index: int, checked: bool) -> None:
+        if checked and index != self._index:
+            self._index = index
+            self.currentIndexChanged.emit(index)
+
+    def currentIndex(self) -> int:  # noqa: N802
+        return self._index
+
+    def setCurrentIndex(self, index: int, notify: bool = True) -> None:  # noqa: N802
+        if not self._buttons:
+            return
+        index = max(0, min(int(index), len(self._buttons) - 1))
+        changed = index != self._index
+        self._index = index
+        self._buttons[index].setChecked(True)
+        if changed and notify:
+            self.currentIndexChanged.emit(index)
+
+    def setEnabled(self, enabled: bool) -> None:  # noqa: N802
+        super().setEnabled(enabled)
+        for button in self._buttons:
+            button.setEnabled(enabled)
+
+
+class SummaryRow(QWidget):
+    """Строка «название — значение»."""
+
+    def __init__(
+        self,
+        label: str,
+        value: str = "0 ₽",
+        highlight: str = "",
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(scaled(12))
+
+        self.label = QLabel(label)
+        self.label.setObjectName(highlight or "summaryLabel")
+        layout.addWidget(self.label, 1)
+
+        self.value = QLabel(value)
+        self.value.setObjectName(highlight or "summaryValue")
+        self.value.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        layout.addWidget(self.value, 0)
+
+    def setValue(self, value: str) -> None:  # noqa: N802
+        self.value.setText(value)
+
+    def setValueColor(self, color: str) -> None:  # noqa: N802
+        self.value.setStyleSheet(f"color: {color};")
+
+    def refresh_scale(self) -> None:
+        """Пересчитывает отступы строки под текущий масштаб интерфейса."""
+        self.layout().setSpacing(scaled(12))
+
+
+class PriceBlock(QWidget):
+    """Крупный блок с итоговой ценой."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(scaled(2))
+
+        self.label = QLabel("Цена для клиента")
+        self.label.setObjectName("priceLabel")
+        layout.addWidget(self.label)
+
+        self.value = QLabel("0 ₽")
+        self.value.setObjectName("priceValue")
+        layout.addWidget(self.value)
+
+        self.hint = QLabel("")
+        self.hint.setObjectName("priceHint")
+        layout.addWidget(self.hint)
+
+    def setValue(self, value: str, hint: str = "") -> None:  # noqa: N802
+        self.value.setText(value)
+        self.hint.setText(hint)
+
+    def refresh_scale(self) -> None:
+        """Пересчитывает отступы блока под текущий масштаб интерфейса."""
+        self.layout().setSpacing(scaled(2))
+
+
+class ButtonRow(QWidget):
+    """Ряд кнопок (сохранение, сброс и т. п.)."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.box = QHBoxLayout(self)
+        self.box.setContentsMargins(0, 0, 0, 0)
+        self.box.setSpacing(scaled(10))
+
+    def add(self, widget: QWidget) -> QWidget:
+        self.box.addWidget(widget)
+        return widget
+
+    def add_stretch(self) -> None:
+        self.box.addStretch(1)
+
+    def refresh_scale(self) -> None:
+        """Пересчитывает отступы ряда под текущий масштаб интерфейса."""
+        self.box.setSpacing(scaled(10))
+
+
+__all__ = (
+    "AmountField",
+    "ButtonRow",
+    "Card",
+    "Divider",
+    "FieldRow",
+    "label_block",
+    "PriceBlock",
+    "SegmentedControl",
+    "SummaryRow",
+    "Switch",
+    "ToggleRow",
+)

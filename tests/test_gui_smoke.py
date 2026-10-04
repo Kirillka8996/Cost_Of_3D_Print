@@ -1,0 +1,299 @@
+"""Дымовой тест GUI: расчёт, темы, сохранение. Запуск — offscreen."""
+
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from PySide6.QtCore import QRect  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
+from costcalc.db import SettingsStore  # noqa: E402
+from costcalc.format import money  # noqa: E402
+from costcalc.main_window import MIN_WINDOW_WIDTH, MainWindow  # noqa: E402
+from costcalc.models import Settings  # noqa: E402
+from costcalc.responsive import MAX_CONTENT_WIDTH  # noqa: E402
+
+SHOT_DIR = Path(tempfile.gettempdir()) / "costofprint-shots"
+
+
+def _app() -> QApplication:
+    instance = QApplication.instance()
+    return instance if isinstance(instance, QApplication) else QApplication([])
+
+
+class _FakeScreen:
+    """Минимальная замена QScreen для проверки fit_to_screen."""
+
+    def __init__(self, width: int, height: int) -> None:
+        self._geometry = QRect(0, 0, width, height)
+
+    def availableGeometry(self) -> QRect:  # noqa: N802 - совместимость с Qt
+        return self._geometry
+
+
+def _parse_money(text: str) -> float:
+    return float(text.replace("\u00a0", "").replace("₽", "").replace(" ", "").replace(",", "."))
+
+
+class GuiSmokeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = _app()
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.store = SettingsStore(Path(cls._tmp.name) / "settings.db")
+        cls.settings = Settings(
+            plastic_spool_price=1500.0,
+            plastic_spool_weight=1000.0,
+            printer_amortization_hour=120.0,
+            printer_power_watts=250.0,
+            electricity_tariff_kwh=6.0,
+        )
+        cls.store.save_settings(cls.settings)
+        cls.window = MainWindow(cls.app, cls.store, cls.settings)
+        cls.window.resize(1180, 800)
+        cls.window.show()
+        cls.app.processEvents()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.store.close()
+        cls._tmp.cleanup()
+
+    def setUp(self) -> None:
+        page = self.window.calc_page
+        page.grams_field.setValue(120)
+        page.hours_field.setValue(2)
+        page.minutes_field.setValue(30)
+        page.markup_field.setValue(30)
+        page.markup_mode.setCurrentIndex(0)
+        self.app.processEvents()
+
+    def test_cost_is_computed_automatically(self):
+        page = self.window.calc_page
+        self.assertEqual(page.grams(), 120)
+        self.assertAlmostEqual(page.hours(), 2.5)
+        self.assertEqual(page.total_value.text(), money(483.75))
+        self.assertEqual(page.plastic_row.value.text(), money(180.0) + "\u00a0· " + money(1.5) + "/г")
+        self.assertEqual(page.price_block.value.text(), money(628.88))
+
+    def test_switch_markup_mode_to_currency(self):
+        page = self.window.calc_page
+        page.markup_mode.setCurrentIndex(1)
+        page.markup_field.setValue(250)
+        self.app.processEvents()
+        self.assertEqual(page.markup_field.suffix(), "\u00a0₽")
+        self.assertEqual(page.price_block.value.text(), money(733.75))
+        page.markup_mode.setCurrentIndex(0)
+
+    def test_navigation(self):
+        self.window.select_page("settings")
+        self.assertTrue(self.window.nav_buttons["settings"].isChecked())
+        self.window.select_page("calc")
+        self.assertEqual(self.window.stack.currentIndex(), 0)
+
+    def test_layout_switches_to_two_columns_on_wide_window(self):
+        window = self.window
+        try:
+            window.resize(900, 760)
+            self.app.processEvents()
+            self.assertEqual(window.calc_page.grid.columns(), 1)
+            self.assertLess(window._sidebar.width(), 120)
+
+            window.resize(1500, 860)
+            self.app.processEvents()
+            self.assertEqual(window.calc_page.grid.columns(), 2)
+            self.assertGreater(window._sidebar.width(), 120)
+
+            window.select_page("settings")
+            self.app.processEvents()
+            self.assertEqual(window.settings_page.grid.columns(), 2)
+
+            window.resize(1000, 700)
+            self.app.processEvents()
+            self.assertEqual(window.settings_page.grid.columns(), 1)
+            window.select_page("calc")
+        finally:
+            window.resize(1180, 800)
+            self.app.processEvents()
+
+    def test_content_column_never_exceeds_max_width(self):
+        window = self.window
+        try:
+            window.resize(2400, 1000)
+            self.app.processEvents()
+            self.assertLessEqual(window.calc_page._column.width(), MAX_CONTENT_WIDTH)
+            self.assertEqual(window.calc_page.grid.columns(), 2)
+        finally:
+            window.resize(1180, 800)
+            self.app.processEvents()
+
+    def test_ui_scale_changes_and_persists(self):
+        window = self.window
+        page = window.settings_page
+        try:
+            base_sheet = self.app.styleSheet()
+            base_switch = window.theme_switch.sizeHint().width()
+
+            page.scale_control.setCurrentIndex(3)  # 125 %
+            self.app.processEvents()
+
+            self.assertAlmostEqual(window._settings.ui_scale, 1.25)
+            self.assertNotEqual(self.app.styleSheet(), base_sheet)
+            self.assertGreater(window.theme_switch.sizeHint().width(), base_switch)
+            self.assertAlmostEqual(self.store.load_settings().ui_scale, 1.25)
+
+            page.scale_control.setCurrentIndex(0)  # 90 %
+            self.app.processEvents()
+            self.assertLess(window.theme_switch.sizeHint().width(), base_switch)
+        finally:
+            page.scale_control.setCurrentIndex(1)
+            self.app.processEvents()
+
+    def test_fit_to_screen_uses_available_geometry(self):
+        window = self.window
+        try:
+            window.fit_to_screen(_FakeScreen(1024, 700))
+            self.app.processEvents()
+            self.assertLessEqual(window.width(), 1024)
+            self.assertLessEqual(window.height(), 700)
+            self.assertLessEqual(window.minimumWidth(), 1024)
+        finally:
+            window.resize(1180, 800)
+            window.setMinimumSize(MIN_WINDOW_WIDTH, 560)
+            self.app.processEvents()
+
+    def test_window_stays_centered_on_screen(self):
+        window = self.window
+        screen = _FakeScreen(1920, 1080)
+        try:
+            window._active_screen = lambda: screen
+            window.fit_to_screen(screen)
+            self.app.processEvents()
+            self._assert_centered(screen)
+
+            window.resize(1000, 700)
+            self.app.processEvents()
+            self._assert_centered(screen)
+
+            window.resize(1600, 900)
+            self.app.processEvents()
+            self._assert_centered(screen)
+        finally:
+            window._active_screen = self._real_screen
+            window.resize(1180, 800)
+            self.app.processEvents()
+
+    def test_window_is_clamped_when_bigger_than_screen(self):
+        window = self.window
+        screen = _FakeScreen(900, 650)
+        try:
+            window._active_screen = lambda: screen
+            window.setMinimumSize(400, 300)
+            window.resize(1300, 900)
+            self.app.processEvents()
+            frame = window.frameGeometry()
+            self.assertGreaterEqual(frame.x(), screen.availableGeometry().left())
+            self.assertGreaterEqual(frame.y(), screen.availableGeometry().top())
+        finally:
+            window._active_screen = self._real_screen
+            window.setMinimumSize(MIN_WINDOW_WIDTH, 560)
+            window.resize(1180, 800)
+            self.app.processEvents()
+
+    def test_theme_toggle_fits_in_compact_sidebar(self):
+        window = self.window
+        page = window.settings_page
+        try:
+            for index in (0, 1, 3):  # 90 %, 100 %, 125 %
+                page.scale_control.setCurrentIndex(index)
+                self.app.processEvents()
+                window.resize(MIN_WINDOW_WIDTH, 640)
+                self.app.processEvents()
+
+                switch = window.theme_switch
+                self.assertFalse(window._compact_sidebar is False)
+                self.assertGreaterEqual(
+                    switch.width(), switch.sizeHint().width(), "тумблер сжат"
+                )
+                self.assertLessEqual(window._sidebar.width(), 120, "сайдбар не компактный")
+
+                box = switch.parentWidget()
+                position = switch.mapTo(box, switch.rect().topLeft())
+                self.assertGreaterEqual(position.x(), 0, "тумблер обрезан слева")
+                self.assertLessEqual(
+                    position.x() + switch.width(), box.width(), "тумблер обрезан справа"
+                )
+        finally:
+            page.scale_control.setCurrentIndex(1)
+            window.resize(1180, 800)
+            self.app.processEvents()
+
+    def _real_screen(self):
+        return self.window.screen() or self.app.primaryScreen()
+
+    def _assert_centered(self, screen) -> None:
+        available = screen.availableGeometry()
+        frame = self.window.frameGeometry()
+        delta_x = abs((frame.x() + frame.width() // 2) - (available.x() + available.width() // 2))
+        delta_y = abs((frame.y() + frame.height() // 2) - (available.y() + available.height() // 2))
+        self.assertLessEqual(delta_x, 2, "окно смещено по горизонтали")
+        self.assertLessEqual(delta_y, 2, "окно смещено по вертикали")
+
+    def test_settings_page_updates_calculation(self):
+        page = self.window.settings_page
+        page.amortization_field.setValue(200)
+        self.app.processEvents()
+        # 180 пластик + 500 амортизация (200 ₽/ч × 2,5 ч) + 3,75 электричество
+        self.assertAlmostEqual(_parse_money(self.window.calc_page.total_value.text()), 683.75)
+        page.amortization_field.setValue(120)
+        self.app.processEvents()
+        self.assertAlmostEqual(_parse_money(self.window.calc_page.total_value.text()), 483.75)
+
+    def test_theme_switch_changes_stylesheet(self):
+        before = self.app.styleSheet()
+        self.window.theme_switch.setChecked(False)
+        self.app.processEvents()
+        self.assertNotEqual(self.app.styleSheet(), before)
+        self.assertEqual(self.window._settings.theme, "light")
+        self.window.theme_switch.setChecked(True)
+        self.app.processEvents()
+        self.assertEqual(self.window._settings.theme, "dark")
+
+    def test_app_icon_is_rendered(self):
+        from costcalc.icons import app_icon, nav_icon
+
+        icon = app_icon("#4d84ff")
+        pixmap = icon.pixmap(128, 128)
+        self.assertEqual(pixmap.size().width(), 128)
+        self.assertFalse(pixmap.isNull())
+        self.assertTrue(any(pixmap.toImage().pixelColor(x, 5).alpha() > 0 for x in range(128)))
+
+        for name in ("calc", "settings"):
+            nav = nav_icon(name, "#ffffff")
+            self.assertFalse(nav.pixmap(20, 20).isNull())
+
+    def test_screenshots(self):
+        SHOT_DIR.mkdir(parents=True, exist_ok=True)
+        for theme, name in (("dark", "calc_dark"), ("light", "calc_light")):
+            self.window.theme_switch.setChecked(theme == "dark")
+            self.app.processEvents()
+            self.window.grab().save(str(SHOT_DIR / f"{name}.png"))
+        self.window.select_page("settings")
+        self.app.processEvents()
+        self.window.grab().save(str(SHOT_DIR / "settings_light.png"))
+        self.window.theme_switch.setChecked(True)
+        self.app.processEvents()
+        self.window.grab().save(str(SHOT_DIR / "settings_dark.png"))
+        self.window.select_page("calc")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
