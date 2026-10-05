@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Cost of Print
+GenericName=Расчёт себестоимости печати
+Comment=Себестоимость и цена 3D-печатных деталей
+Keywords=3D;печать;себестоимость;цена;калькулятор;принтер;пластик;
+Exec=@LAUNCHER@
+TryExec=@LAUNCHER@
+Icon=@ICON_NAME@
+Terminal=false
+Categories=Utility;
+StartupNotify=true
+StartupWMClass=cost-of-print
+X-GNOME-UsesNotifications=false

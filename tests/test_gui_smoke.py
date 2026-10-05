@@ -268,13 +268,23 @@ class GuiSmokeTests(unittest.TestCase):
         self.assertEqual(self.window._settings.theme, "dark")
 
     def test_app_icon_is_rendered(self):
-        from costcalc.icons import app_icon, nav_icon
+        from costcalc.icons import APP_ICON_FILE, app_icon, load_app_icon, nav_icon
 
-        icon = app_icon("#4d84ff")
-        pixmap = icon.pixmap(128, 128)
-        self.assertEqual(pixmap.size().width(), 128)
+        icon = app_icon()
+        pixmap = icon.pixmap(256, 256)
+        self.assertEqual(pixmap.size().width(), 256)
         self.assertFalse(pixmap.isNull())
-        self.assertTrue(any(pixmap.toImage().pixelColor(x, 5).alpha() > 0 for x in range(128)))
+
+        # файл иконки лежит в репозитории и читается
+        self.assertTrue(APP_ICON_FILE.exists(), "нет costcalc/assets/icon.png")
+        file_icon = load_app_icon()
+        self.assertFalse(file_icon.isNull())
+        self.assertTrue(file_icon.availableSizes())
+
+        # ICO с многослойными размерами для Windows
+        ico = APP_ICON_FILE.with_suffix(".ico")
+        self.assertTrue(ico.exists(), "нет costcalc/assets/icon.ico")
+        self.assertEqual(ico.read_bytes()[:4], b"\x00\x00\x01\x00")
 
         for name in ("calc", "settings"):
             nav = nav_icon(name, "#ffffff")
