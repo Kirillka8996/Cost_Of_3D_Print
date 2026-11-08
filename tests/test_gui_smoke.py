@@ -12,13 +12,18 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from PySide6.QtCore import QRect  # noqa: E402
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtCore import QAbstractAnimation, QPoint, QRect, Qt  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
+from PySide6.QtWidgets import QApplication, QLabel, QWidget  # noqa: E402
 
 from costcalc.db import SettingsStore  # noqa: E402
 from costcalc.format import money  # noqa: E402
-from costcalc.main_window import MIN_WINDOW_WIDTH, MainWindow  # noqa: E402
-from costcalc.models import Settings  # noqa: E402
+from costcalc.main_window import (  # noqa: E402
+    MIN_WINDOW_WIDTH,
+    THEME_ANIMATION_MS,
+    MainWindow,
+)
+from costcalc.models import THEME_DARK, THEME_LIGHT, Settings  # noqa: E402
 from costcalc.responsive import MAX_CONTENT_WIDTH  # noqa: E402
 
 SHOT_DIR = Path(tempfile.gettempdir()) / "costofprint-shots"
@@ -75,6 +80,9 @@ class GuiSmokeTests(unittest.TestCase):
         page.markup_field.setValue(30)
         page.markup_mode.setCurrentIndex(0)
         self.app.processEvents()
+        # сброс калькулятора между тестами, чтобы не мешали остаточные значения
+        self.window.calculator_page._buttons["C"].click()
+        self.app.processEvents()
 
     def test_cost_is_computed_automatically(self):
         page = self.window.calc_page
@@ -99,8 +107,107 @@ class GuiSmokeTests(unittest.TestCase):
         self.window.select_page("calc")
         self.assertEqual(self.window.stack.currentIndex(), 0)
 
+    def test_calculator_tab_is_registered(self):
+        window = self.window
+        self.assertEqual(len(window.nav_buttons), 3)
+        self.assertIn("calculator", window.nav_buttons)
+        self.assertIsInstance(window.calculator_page, QWidget)
+        window.select_page("calculator")
+        self.assertEqual(window.stack.currentIndex(), 2)
+
+    def test_calculator_page_computes_expression(self):
+        window = self.window
+        page = window.calculator_page
+        window.select_page("calculator")
+        self.app.processEvents()
+        for text in ("2", "+", "3", "×", "4"):
+            page._buttons[text].click()
+        page._buttons["="].click()
+        self.assertEqual(page.display.text(), "14")
+
+        page._buttons["C"].click()
+        self.assertEqual(page.display.text(), "0")
+
+        for text in ("2", "×", "(", "3", "+", "4", ")", "−", "5", "="):
+            page._buttons[text].click()
+        self.assertEqual(page.display.text(), "9")
+
+        page._buttons["C"].click()
+        self.assertEqual(page.display.text(), "0")
+
+    def test_calculator_keyboard_input(self):
+        window = self.window
+        page = window.calculator_page
+        window.select_page("calculator")
+        self.app.processEvents()
+        page.display.setFocus()
+        QTest.keyClicks(page.display, "2+3*4")
+        page._buttons["="].click()
+        self.assertEqual(page.display.text(), "14")
+
+    def test_calculator_backspace(self):
+        window = self.window
+        page = window.calculator_page
+        window.select_page("calculator")
+        self.app.processEvents()
+        page.display.setFocus()
+        QTest.keyClicks(page.display, "1234")
+        page._buttons["←"].click()
+        self.assertEqual(page.display.text(), "123")
+
+    def test_calculator_edit_in_line(self):
+        window = self.window
+        page = window.calculator_page
+        window.select_page("calculator")
+        self.app.processEvents()
+        page.display.setText("2+3")
+        page.display.setCursorPosition(2)
+        page.display.insert("4")
+        self.assertEqual(page.display.text(), "2+43")
+
+    def test_calculator_shows_live_preview_and_history(self):
+        window = self.window
+        page = window.calculator_page
+        window.select_page("calculator")
+        self.app.processEvents()
+        page._clear_history()
+
+        for text in ("2", "+", "3", "×", "4"):
+            page._buttons[text].click()
+        self.assertEqual(page.preview_label.text(), "= 14")
+
+        page._buttons["="].click()
+        self.assertEqual(page.display.text(), "14")
+        self.assertEqual(page.preview_label.text(), "")
+        self.assertEqual(page.history_list.count(), 1)
+        self.assertIn("2+3×4", page.history_list.item(0).text())
+        page._clear_history()
+
+    def test_calculator_percent_and_new_expression(self):
+        window = self.window
+        page = window.calculator_page
+        window.select_page("calculator")
+        self.app.processEvents()
+        page._clear_history()
+
+        for text in ("2", "0", "0", "+", "1", "0", "%"):
+            page._buttons[text].click()
+        page._buttons["="].click()
+        self.assertEqual(page.display.text(), "220")
+
+        # После результата цифра начинает новое выражение, а не дописывается.
+        page._buttons["7"].click()
+        self.assertEqual(page.display.text(), "7")
+
+    def test_calculator_backspace_respects_cursor(self):
+        page = self.window.calculator_page
+        page._set_text("1234", cursor=2)
+        page._buttons["←"].click()
+        self.assertEqual(page.display.text(), "134")
+
     def test_layout_switches_to_two_columns_on_wide_window(self):
         window = self.window
+        self.window.select_page("calc")
         try:
             window.resize(900, 760)
             self.app.processEvents()
@@ -124,8 +231,112 @@ class GuiSmokeTests(unittest.TestCase):
             window.resize(1180, 800)
             self.app.processEvents()
 
+    def test_default_window_shows_price_before_cost(self):
+        window = self.window
+        try:
+            window.resize(1180, 800)
+            self.app.processEvents()
+            grid = window.calc_page.grid
+            self.assertEqual(grid.columns(), 1)
+
+            usage, price, cost = grid.cards()
+            usage_pos = usage.mapTo(grid, QPoint(0, 0))
+            price_pos = price.mapTo(grid, QPoint(0, 0))
+            cost_pos = cost.mapTo(grid, QPoint(0, 0))
+            self.assertLess(usage_pos.y(), price_pos.y(), "цена должна идти после расхода")
+            self.assertLess(price_pos.y(), cost_pos.y(), "цена должна быть выше себестоимости")
+        finally:
+            window.resize(1180, 800)
+            self.app.processEvents()
+
+    def test_wide_layout_places_price_in_right_column(self):
+        window = self.window
+        try:
+            window.resize(1280, 840)
+            self.app.processEvents()
+            grid = window.calc_page.grid
+            self.assertEqual(grid.columns(), 2)
+
+            usage, price, cost = grid.cards()
+            usage_pos = usage.mapTo(grid, QPoint(0, 0))
+            price_pos = price.mapTo(grid, QPoint(0, 0))
+            cost_pos = cost.mapTo(grid, QPoint(0, 0))
+            self.assertEqual(usage_pos.x(), cost_pos.x(), "расход и себестоимость — левая колонка")
+            self.assertGreater(price_pos.x(), usage_pos.x(), "цена — правая колонка")
+            self.assertLessEqual(
+                abs(price_pos.y() - usage_pos.y()), 1, "колонки начинаются сверху"
+            )
+        finally:
+            window.resize(1180, 800)
+            self.app.processEvents()
+
+    def test_amount_field_suffix_stays_inside_frame(self):
+        window = self.window
+        try:
+            window.select_page("settings")
+            self.app.processEvents()
+            field = window.settings_page.spool_price_field
+            suffix = field.suffix_label
+            self.assertLessEqual(
+                suffix.geometry().right(), field.width() - 1, "суффикс обрезан рамкой"
+            )
+            self.assertGreaterEqual(
+                suffix.geometry().left(), field.edit.geometry().right(), "суффикс налезает на ввод"
+            )
+        finally:
+            window.select_page("calc")
+            self.app.processEvents()
+
+    def test_page_content_is_top_aligned(self):
+        window = self.window
+        try:
+            window.resize(1500, 900)
+            self.app.processEvents()
+            for page_id, page in (
+                ("calc", window.calc_page),
+                ("settings", window.settings_page),
+            ):
+                window.select_page(page_id)
+                self.app.processEvents()
+                title = page.findChild(QLabel, "pageTitle")
+                self.assertIsNotNone(title)
+                top = title.mapTo(page, QPoint(0, 0)).y()
+                self.assertLessEqual(top, 40, "контент прижат к низу окна")
+        finally:
+            window.select_page("calc")
+            window.resize(1180, 800)
+            self.app.processEvents()
+
+    def test_empty_price_is_muted_dash(self):
+        page = self.window.calc_page
+        try:
+            page.grams_field.clear()
+            page.hours_field.clear()
+            page.minutes_field.clear()
+            page.markup_field.clear()
+            self.app.processEvents()
+
+            self.assertEqual(page.price_block.value.text(), "—")
+            self.assertTrue(page.price_block.property("empty"))
+            self.assertEqual(page.markup_row.value.text(), "—")
+            self.assertEqual(page.per_gram_row.value.text(), "—")
+        finally:
+            page.grams_field.setValue(120)
+            page.hours_field.setValue(2)
+            page.minutes_field.setValue(30)
+            page.markup_field.setValue(30)
+            self.app.processEvents()
+
+    def test_db_path_is_selectable_and_wraps(self):
+        label = self.window.settings_page.db_path_label
+        self.assertTrue(label.wordWrap())
+        self.assertTrue(label.textInteractionFlags() & Qt.TextSelectableByMouse)
+        self.assertEqual(label.text(), str(self.store.path))
+        self.assertEqual(label.toolTip(), str(self.store.path))
+
     def test_content_column_never_exceeds_max_width(self):
         window = self.window
+        self.window.select_page("calc")
         try:
             window.resize(2400, 1000)
             self.app.processEvents()
@@ -239,6 +450,11 @@ class GuiSmokeTests(unittest.TestCase):
     def _real_screen(self):
         return self.window.screen() or self.app.primaryScreen()
 
+    def _wait_theme_animation(self) -> None:
+        """Даёт анимации темы и тумблера полностью завершиться."""
+        QTest.qWait(THEME_ANIMATION_MS + 100)
+        self.app.processEvents()
+
     def _assert_centered(self, screen) -> None:
         available = screen.availableGeometry()
         frame = self.window.frameGeometry()
@@ -267,6 +483,52 @@ class GuiSmokeTests(unittest.TestCase):
         self.app.processEvents()
         self.assertEqual(self.window._settings.theme, "dark")
 
+    def test_theme_switch_syncs_settings_page(self):
+        window = self.window
+        page = window.settings_page
+        try:
+            window.theme_switch.setChecked(False)
+            self.app.processEvents()
+            self.assertEqual(page._settings.theme, THEME_LIGHT)
+            self.assertFalse(page.theme_row.switch.isChecked())
+
+            page.amortization_field.setValue(200)
+            page._save_now()
+            self.assertEqual(self.store.load_settings().theme, THEME_LIGHT)
+        finally:
+            page.amortization_field.setValue(120)
+            window.theme_switch.setChecked(True)
+            self._wait_theme_animation()
+            self.assertEqual(window._settings.theme, THEME_DARK)
+
+    def test_theme_switch_is_animated(self):
+        window = self.window
+        switch = window.theme_switch
+        switch.setChecked(True, animate=False)
+        self.app.processEvents()
+        try:
+            switch.setChecked(False)
+            self.app.processEvents()
+            self.assertEqual(switch._animation.state(), QAbstractAnimation.Running)
+            self.assertIsNotNone(window._theme_overlay)
+
+            self._wait_theme_animation()
+            self.assertEqual(switch._progress, 0.0)
+            self.assertIsNone(window._theme_overlay)
+        finally:
+            switch.setChecked(True)
+            self._wait_theme_animation()
+
+    def test_amount_field_marks_focus(self):
+        field = self.window.calc_page.grams_field
+        field.edit.setFocus()
+        self.app.processEvents()
+        self.assertTrue(field.property("focused"))
+
+        field.edit.clearFocus()
+        self.app.processEvents()
+        self.assertFalse(field.property("focused"))
+
     def test_app_icon_is_rendered(self):
         from costcalc.icons import APP_ICON_FILE, app_icon, load_app_icon, nav_icon
 
@@ -294,14 +556,23 @@ class GuiSmokeTests(unittest.TestCase):
         SHOT_DIR.mkdir(parents=True, exist_ok=True)
         for theme, name in (("dark", "calc_dark"), ("light", "calc_light")):
             self.window.theme_switch.setChecked(theme == "dark")
-            self.app.processEvents()
+            self._wait_theme_animation()
             self.window.grab().save(str(SHOT_DIR / f"{name}.png"))
         self.window.select_page("settings")
         self.app.processEvents()
         self.window.grab().save(str(SHOT_DIR / "settings_light.png"))
         self.window.theme_switch.setChecked(True)
-        self.app.processEvents()
+        self._wait_theme_animation()
         self.window.grab().save(str(SHOT_DIR / "settings_dark.png"))
+
+        self.window.select_page("calculator")
+        page = self.window.calculator_page
+        page._clear_history()
+        for text in ("2", "+", "3", "×", "4"):
+            page._buttons[text].click()
+        self.app.processEvents()
+        self.window.grab().save(str(SHOT_DIR / "calculator_dark.png"))
+        page._clear_history()
         self.window.select_page("calc")
 
 

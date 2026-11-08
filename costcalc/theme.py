@@ -15,7 +15,7 @@ DARK: dict[str, str] = {
     "border_strong": "#3a4256",
     "text": "#e9ecf5",
     "text_muted": "#939bb0",
-    "text_faint": "#6b7386",
+    "text_faint": "#8a93a8",
     "accent": "#4d84ff",
     "accent_hover": "#6595ff",
     "accent_pressed": "#3d70e8",
@@ -37,7 +37,7 @@ LIGHT: dict[str, str] = {
     "border_strong": "#ccd3e1",
     "text": "#131722",
     "text_muted": "#69718a",
-    "text_faint": "#8d95aa",
+    "text_faint": "#6f7890",
     "accent": "#2f6fed",
     "accent_hover": "#2560d8",
     "accent_pressed": "#1f52ba",
@@ -89,7 +89,11 @@ QToolTip {
 }
 
 #sidebar {
-    background-color: $bg_elevated;
+    background: qlineargradient(
+        x1: 0, y1: 0, x2: 0, y2: 1,
+        stop: 0 $bg_elevated,
+        stop: 1 $bg
+    );
     border-right: 1px solid $border;
 }
 
@@ -143,10 +147,14 @@ QToolTip {
     color: $accent;
 }
 
+#navButton:focus {
+    border: 1px solid $accent;
+}
+
 /* ---------- Карточки ---------- */
 #card {
     background-color: $surface;
-    border: 1px solid $border;
+    border: none;
     border-radius: $radius_lg;
 }
 
@@ -173,7 +181,7 @@ QToolTip {
 }
 
 #fieldSuffix {
-    color: $text_faint;
+    color: $text_muted;
     font-weight: 600;
 }
 
@@ -191,6 +199,13 @@ QToolTip {
 
 #summaryValue {
     font-weight: 600;
+}
+
+#dbPath {
+    color: $text_muted;
+    font-family: monospace;
+    font-size: $font_small;
+    font-weight: 400;
 }
 
 #totalLabel {
@@ -217,8 +232,46 @@ QToolTip {
 }
 
 #priceHint {
-    color: $text_faint;
+    color: $text_muted;
     font-size: $font_small;
+}
+
+#pricePanel {
+    background-color: $accent_soft;
+    border: 1px solid $accent;
+    border-radius: $radius_lg;
+}
+
+#pricePanel[empty="true"] {
+    background-color: $surface_alt;
+    border-color: $border;
+}
+
+#priceValue[empty="true"] {
+    color: $text_faint;
+}
+
+#totalPanel {
+    background-color: $surface_alt;
+    border: none;
+    border-radius: $radius_md;
+}
+
+#metricTile {
+    background-color: $surface_alt;
+    border: none;
+    border-radius: $radius_md;
+}
+
+#metricLabel {
+    color: $text_muted;
+    font-size: $font_small;
+}
+
+#metricValue {
+    color: $text;
+    font-size: $font_h3;
+    font-weight: 700;
 }
 
 #badge {
@@ -264,7 +317,7 @@ QLineEdit:focus {
     border-color: $border_strong;
 }
 
-#amountField:focus-within {
+#amountField[focused="true"] {
     border-color: $accent;
     background-color: $surface;
 }
@@ -285,7 +338,7 @@ QLineEdit:focus {
     border-color: $border_strong;
 }
 
-#amountFieldLarge:focus-within {
+#amountFieldLarge[focused="true"] {
     border-color: $accent;
     background-color: $surface;
 }
@@ -300,7 +353,6 @@ QLineEdit:focus {
 
 #amountFieldLarge #fieldSuffix {
     font-size: $font_h3;
-    padding-right: 14px;
     color: $text_muted;
 }
 
@@ -340,6 +392,14 @@ QSpinBox:focus {
     color: $on_accent;
 }
 
+#segmentButton:focus {
+    border: 1px solid $accent;
+}
+
+#segmentButton:checked:focus {
+    border-color: $on_accent;
+}
+
 /* ---------- Тумблер ---------- */
 #switchText {
     color: $text;
@@ -370,6 +430,10 @@ QPushButton:disabled {
     border-color: $border;
 }
 
+QPushButton:focus {
+    border-color: $accent;
+}
+
 #primaryButton {
     background-color: $accent;
     border: 1px solid $accent;
@@ -386,6 +450,10 @@ QPushButton:disabled {
     border-color: $accent_pressed;
 }
 
+#primaryButton:focus {
+    border-color: $on_accent;
+}
+
 #linkButton {
     background-color: transparent;
     border: none;
@@ -394,7 +462,8 @@ QPushButton:disabled {
     font-weight: 600;
 }
 
-#linkButton:hover {
+#linkButton:hover,
+#linkButton:focus {
     color: $accent_hover;
     text-decoration: underline;
 }
@@ -403,6 +472,104 @@ QPushButton:disabled {
     color: $success;
     font-size: $font_small;
     font-weight: 600;
+}
+
+/* ---------- Калькулятор ---------- */
+#calcDisplay {
+    background-color: $surface_alt;
+    border: 1px solid $border;
+    border-radius: $radius_md;
+    padding: 12px 16px;
+    font-size: $font_h1;
+    font-weight: 700;
+}
+
+#calcDisplay:hover {
+    border-color: $border_strong;
+}
+
+#calcDisplay:focus {
+    border-color: $accent;
+    background-color: $surface;
+}
+
+#calcPreview {
+    color: $text_muted;
+    font-size: $font_h3;
+    font-weight: 600;
+}
+
+#calcButton {
+    background-color: $surface_alt;
+    border: 1px solid $border;
+    border-radius: $radius_md;
+    padding: 10px 12px;
+    font-size: $font_h3;
+    font-weight: 600;
+}
+
+#calcButton:hover {
+    border-color: $border_strong;
+    background-color: $surface;
+}
+
+#calcButton:pressed {
+    background-color: $border;
+}
+
+#calcButton:focus {
+    border-color: $accent;
+}
+
+#calcButton[kind="operator"] {
+    color: $accent;
+}
+
+#calcButton[kind="clear"] {
+    color: $danger;
+}
+
+#calcButton[kind="equals"] {
+    background-color: $accent;
+    border-color: $accent;
+    color: $on_accent;
+}
+
+#calcButton[kind="equals"]:hover {
+    background-color: $accent_hover;
+    border-color: $accent_hover;
+}
+
+#calcButton[kind="equals"]:pressed {
+    background-color: $accent_pressed;
+    border-color: $accent_pressed;
+}
+
+#calcHistory {
+    background-color: $surface_alt;
+    border: 1px solid $border;
+    border-radius: $radius_md;
+    padding: 4px;
+}
+
+#calcHistory::item {
+    padding: 8px 10px;
+    border-radius: $radius_sm;
+    color: $text;
+}
+
+#calcHistory::item:hover {
+    background-color: $surface;
+}
+
+#calcHistory::item:selected {
+    background-color: $accent_soft;
+    color: $accent;
+}
+
+#calcHistory::item:disabled {
+    color: $text_faint;
+    background-color: transparent;
 }
 
 /* ---------- Скроллбар ---------- */
@@ -443,7 +610,7 @@ _BASE_FONT_PT = {
     "font_h2": 15.0,
     "font_h1": 18.0,
     "font_title": 13.0,
-    "font_display": 26.0,
+    "font_display": 32.0,
 }
 
 _BASE_METRICS_PX = {

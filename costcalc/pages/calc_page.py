@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -20,7 +22,7 @@ from ..responsive import ContentColumn, ResponsiveGrid
 from ..widgets import (
     AmountField,
     Card,
-    Divider,
+    MetricTile,
     PriceBlock,
     SegmentedControl,
     SummaryRow,
@@ -58,11 +60,11 @@ class CalcPage(QWidget):
         self._page_layout = layout
         layout.setContentsMargins(scaled(30), scaled(26), scaled(30), scaled(30))
         layout.setSpacing(scaled(16))
-        layout.addStretch(1)
 
         column = ContentColumn()
         self._column = column
         layout.addWidget(column, 0, Qt.AlignHCenter)
+        layout.addStretch(1)
 
         title = QLabel("Расчёт детали")
         title.setObjectName("pageTitle")
@@ -75,21 +77,28 @@ class CalcPage(QWidget):
         column.add(subtitle)
 
         self.grid = ResponsiveGrid()
-        self.grid.add_cards(
-            [self._build_usage_card(), self._build_cost_card(), self._build_price_card()]
-        )
+        self.grid.add_card(self._build_usage_card(), column=0)
+        self.grid.add_card(self._build_price_card(), column=1)
+        self.grid.add_card(self._build_cost_card(), column=0)
         column.add(self.grid)
 
         self._load_state()
 
     # -- построение ------------------------------------------------------
     def _build_usage_card(self) -> Card:
+        reset_button = QPushButton("Очистить")
+        reset_button.setObjectName("linkButton")
+        reset_button.setCursor(Qt.PointingHandCursor)
+        reset_button.clicked.connect(self._reset_inputs)
+
         card = Card(
             "Расход материала и время",
             "Пластик считается по весу расхода, амортизация и электричество — по времени печати.",
+            action=reset_button,
         )
 
         row = QHBoxLayout()
+        self._usage_row = row
         row.setSpacing(scaled(20))
 
         grams_box = QVBoxLayout()
@@ -108,6 +117,7 @@ class CalcPage(QWidget):
         time_label.setObjectName("fieldLabel")
         time_box.addWidget(time_label)
         time_row = QHBoxLayout()
+        self._time_row = time_row
         time_row.setSpacing(scaled(10))
         self.hours_field = AmountField(suffix="ч", placeholder="0", max_width=120)
         self.minutes_field = AmountField(suffix="мин", placeholder="00", max_width=130)
@@ -117,18 +127,7 @@ class CalcPage(QWidget):
         time_row.addWidget(self.minutes_field)
         time_box.addLayout(time_row)
         row.addLayout(time_box)
-
         row.addStretch(1)
-
-        actions = QVBoxLayout()
-        actions.setSpacing(scaled(4))
-        actions.addStretch(1)
-        reset_button = QPushButton("Очистить")
-        reset_button.setObjectName("linkButton")
-        reset_button.setCursor(Qt.PointingHandCursor)
-        reset_button.clicked.connect(self._reset_inputs)
-        actions.addWidget(reset_button)
-        row.addLayout(actions)
 
         card.add_layout(row)
         return card
@@ -142,19 +141,23 @@ class CalcPage(QWidget):
         card.add(self.plastic_row)
         card.add(self.printer_row)
         card.add(self.power_row)
-        card.add(Divider())
 
-        total_row = QHBoxLayout()
-        total_row.setSpacing(scaled(12))
+        self.total_panel = QFrame()
+        self.total_panel.setObjectName("totalPanel")
+        self._total_layout = QHBoxLayout(self.total_panel)
+        self._total_layout.setContentsMargins(
+            scaled(14), scaled(10), scaled(14), scaled(10)
+        )
+        self._total_layout.setSpacing(scaled(12))
         total_label = QLabel("Итого себестоимость")
         total_label.setObjectName("totalLabel")
-        total_row.addWidget(total_label)
-        total_row.addStretch(1)
+        self._total_layout.addWidget(total_label)
+        self._total_layout.addStretch(1)
         self.total_value = QLabel("0 ₽")
         self.total_value.setObjectName("totalValue")
         self.total_value.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        total_row.addWidget(self.total_value)
-        card.add_layout(total_row)
+        self._total_layout.addWidget(self.total_value)
+        card.add(self.total_panel)
 
         self.cost_hint = QLabel("")
         self.cost_hint.setObjectName("cardHint")
@@ -164,40 +167,45 @@ class CalcPage(QWidget):
     def _build_price_card(self) -> Card:
         card = Card("Наценка и цена для клиента")
 
-        toggle_row = QHBoxLayout()
-        toggle_row.setSpacing(scaled(14))
+        self._toggle_row = QHBoxLayout()
+        self._toggle_row.setSpacing(scaled(12))
         self.markup_mode = SegmentedControl(MARKUP_LABELS, current=0)
-        self.markup_mode.setMaxWidth(260)
+        self.markup_mode.setMaxWidth(280)
         self.markup_mode.currentIndexChanged.connect(self._on_mode_changed)
-        toggle_row.addWidget(self.markup_mode)
+        self._toggle_row.addWidget(self.markup_mode)
 
-        self.markup_field = AmountField(suffix="%", placeholder="0", max_width=180)
+        self.markup_field = AmountField(suffix="%", placeholder="0", max_width=150)
         self.markup_field.valueChanged.connect(self._recalculate)
-        toggle_row.addWidget(self.markup_field)
-        toggle_row.addStretch(1)
-        card.add_layout(toggle_row)
-
-        card.add(Divider())
+        self._toggle_row.addWidget(self.markup_field)
+        self._toggle_row.addStretch(1)
+        card.add_layout(self._toggle_row)
 
         self.price_block = PriceBlock()
         card.add(self.price_block)
 
-        self.markup_row = SummaryRow("Наценка")
-        self.markup_percent_row = SummaryRow("Наценка, %")
-        self.margin_row = SummaryRow("Рентабельность")
-        self.per_gram_row = SummaryRow("Цена за грамм")
-        card.add(Divider())
-        card.add(self.markup_row)
-        card.add(self.markup_percent_row)
-        card.add(self.margin_row)
-        card.add(self.per_gram_row)
+        self.markup_row = MetricTile("Наценка")
+        self.markup_percent_row = MetricTile("Наценка, %")
+        self.margin_row = MetricTile("Рентабельность")
+        self.per_gram_row = MetricTile("Цена за грамм")
+        self._metrics_grid = QGridLayout()
+        self._metrics_grid.setHorizontalSpacing(scaled(10))
+        self._metrics_grid.setVerticalSpacing(scaled(10))
+        self._metrics_grid.addWidget(self.markup_row, 0, 0)
+        self._metrics_grid.addWidget(self.markup_percent_row, 0, 1)
+        self._metrics_grid.addWidget(self.margin_row, 1, 0)
+        self._metrics_grid.addWidget(self.per_gram_row, 1, 1)
+        card.add_layout(self._metrics_grid)
         return card
 
     # -- адаптация под ширину окна ---------------------------------------
     def _sync_column_width(self) -> None:
         """Ширина колонки: вся доступная, но не больше максимальной."""
+        self.sync_content_width(self.width())
+
+    def sync_content_width(self, window_width: int) -> None:
+        """Пересчитывает ширину контент-колонки по ширине окна."""
         margins = self._page_layout.contentsMargins()
-        self._column.set_available_width(self.width() - margins.left() - margins.right())
+        self._column.set_available_width(window_width - margins.left() - margins.right())
 
     def resizeEvent(self, event) -> None:  # noqa: N802 - совместимость с Qt
         super().resizeEvent(event)
@@ -209,6 +217,15 @@ class CalcPage(QWidget):
             scaled(30), scaled(26), scaled(30), scaled(30)
         )
         self._page_layout.setSpacing(scaled(16))
+        self._usage_row.setSpacing(scaled(20))
+        self._time_row.setSpacing(scaled(10))
+        self._toggle_row.setSpacing(scaled(12))
+        self._metrics_grid.setHorizontalSpacing(scaled(10))
+        self._metrics_grid.setVerticalSpacing(scaled(10))
+        self._total_layout.setContentsMargins(
+            scaled(14), scaled(10), scaled(14), scaled(10)
+        )
+        self._total_layout.setSpacing(scaled(12))
         self._sync_column_width()
 
     # -- данные ----------------------------------------------------------
@@ -265,17 +282,30 @@ class CalcPage(QWidget):
             grams=grams,
         )
 
-        self.markup_row.setValue(money(markup.markup_amount))
-        self.markup_percent_row.setValue(percent(markup.markup_percent))
-        self.margin_row.setValue(percent(markup.margin))
-        self.per_gram_row.setValue(price_per_gram_text(markup.price_per_gram))
-
-        hint_parts = [f"себестоимость {money(breakdown.total_cost)}"]
-        if markup.markup_amount > 0:
-            hint_parts.append(f"наценка {money(markup.markup_amount)}")
         if breakdown.total_cost > 0:
+            self.markup_row.setValue(money(markup.markup_amount))
+            self.markup_percent_row.setValue(percent(markup.markup_percent))
+            self.margin_row.setValue(percent(markup.margin))
+            self.per_gram_row.setValue(price_per_gram_text(markup.price_per_gram))
+
+            hint_parts = [f"себестоимость {money(breakdown.total_cost)}"]
+            if markup.markup_amount > 0:
+                hint_parts.append(f"наценка {money(markup.markup_amount)}")
             hint_parts.append(f"{money(estimate_hourly_price(settings))} за час печати")
-        self.price_block.setValue(money(markup.final_price), "  ·  ".join(hint_parts))
+            self.price_block.setValue(
+                money(markup.final_price), "  ·  ".join(hint_parts)
+            )
+        else:
+            # Пустой ввод не должен выглядеть как настоящая цена «0,00 ₽».
+            self.markup_row.setValue("—")
+            self.markup_percent_row.setValue("—")
+            self.margin_row.setValue("—")
+            self.per_gram_row.setValue("—")
+            self.price_block.setValue(
+                "—",
+                "Введите расход пластика, чтобы увидеть цену",
+                empty=True,
+            )
 
         self._save_state()
 

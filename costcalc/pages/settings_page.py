@@ -73,11 +73,11 @@ class SettingsPage(QWidget):
         self._page_layout = layout
         layout.setContentsMargins(scaled(30), scaled(26), scaled(30), scaled(30))
         layout.setSpacing(scaled(16))
-        layout.addStretch(1)
 
         column = ContentColumn()
         self._column = column
         layout.addWidget(column, 0, Qt.AlignHCenter)
+        layout.addStretch(1)
 
         title = QLabel("Настройки")
         title.setObjectName("pageTitle")
@@ -97,7 +97,8 @@ class SettingsPage(QWidget):
                 self._build_power_card(),
                 self._build_interface_card(),
                 self._build_actions(),
-            ]
+            ],
+            columns=[0, 0, 1, 1, 1],
         )
         column.add(self.grid)
 
@@ -206,8 +207,16 @@ class SettingsPage(QWidget):
         card.add_layout(scale_box)
 
         card.add(Divider())
-        self.db_summary = SummaryRow("Файл базы данных", highlight="summaryValue")
-        card.add(self.db_summary)
+        db_label = QLabel("Файл базы данных")
+        db_label.setObjectName("summaryLabel")
+        card.add(db_label)
+
+        self.db_path_label = QLabel(str(self._store.path))
+        self.db_path_label.setObjectName("dbPath")
+        self.db_path_label.setWordWrap(True)
+        self.db_path_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.db_path_label.setToolTip(str(self._store.path))
+        card.add(self.db_path_label)
         return card
 
     def _build_actions(self) -> ButtonRow:
@@ -234,11 +243,22 @@ class SettingsPage(QWidget):
         return self._settings
 
     def set_settings(self, settings: Settings) -> None:
-        """Обновляет модель настроек без перезаписи полей ввода."""
-        if settings.theme != self._settings.theme:
-            self._settings = replace(settings, theme=self._settings.theme)
-        else:
-            self._settings = settings
+        """Обновляет модель настроек и синхронизирует элементы управления."""
+        self._settings = settings
+        self._sync_controls()
+
+    def _sync_controls(self, animate: bool = True) -> None:
+        """Приводит тумблер темы и масштаб к значениям из модели."""
+        previous = self.theme_row.switch.blockSignals(True)
+        self.theme_row.switch.setChecked(
+            self._settings.theme == THEME_DARK,
+            animate=animate,
+        )
+        self.theme_row.switch.blockSignals(previous)
+        self.scale_control.setCurrentIndex(
+            self._scale_index(self._settings.ui_scale),
+            notify=False,
+        )
 
     def _load(self) -> None:
         self._loading = True
@@ -250,10 +270,10 @@ class SettingsPage(QWidget):
         self.speed_field.setValue(self._settings.print_speed_grams_per_hour)
         self.power_field.setValue(self._settings.printer_power_watts)
         self.tariff_field.setValue(self._settings.electricity_tariff_kwh)
-        self.theme_row.switch.setChecked(self._settings.theme == THEME_DARK)
-        self.scale_control.setCurrentIndex(self._scale_index(self._settings.ui_scale), notify=False)
         self._loading = False
-        self.db_summary.setValue(str(self._store.path))
+        self._sync_controls(animate=False)
+        self.db_path_label.setText(str(self._store.path))
+        self.db_path_label.setToolTip(str(self._store.path))
         self._update_summaries()
 
     @staticmethod
@@ -273,8 +293,12 @@ class SettingsPage(QWidget):
     # -- адаптация под ширину окна ---------------------------------------
     def _sync_column_width(self) -> None:
         """Ширина колонки: вся доступная, но не больше максимальной."""
+        self.sync_content_width(self.width())
+
+    def sync_content_width(self, window_width: int) -> None:
+        """Пересчитывает ширину контент-колонки по ширине окна."""
         margins = self._page_layout.contentsMargins()
-        self._column.set_available_width(self.width() - margins.left() - margins.right())
+        self._column.set_available_width(window_width - margins.left() - margins.right())
 
     def resizeEvent(self, event) -> None:  # noqa: N802 - совместимость с Qt
         super().resizeEvent(event)
@@ -289,8 +313,9 @@ class SettingsPage(QWidget):
         self._sync_column_width()
 
     def _read_fields(self) -> Settings:
-        current = self._settings
-        return Settings(
+        """Собирает настройки из полей, сохраняя остальные значения модели."""
+        return replace(
+            self._settings,
             plastic_spool_price=self.spool_price_field.value(),
             plastic_spool_weight=self.spool_weight_field.value(),
             printer_amortization_hour=self.amortization_field.value(),
@@ -299,8 +324,6 @@ class SettingsPage(QWidget):
             printer_price=self.printer_price_field.value(),
             printer_lifetime_hours=self.lifetime_field.value(),
             print_speed_grams_per_hour=self.speed_field.value(),
-            theme=current.theme,
-            ui_scale=current.ui_scale,
         )
 
     def _on_field_changed(self, _value: float) -> None:

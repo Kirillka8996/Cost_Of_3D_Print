@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Sequence
 
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import QEasingCurve, QEvent, QSize, Qt, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -27,6 +27,17 @@ def scaled(value: float) -> int:
     return max(1, round(value * box_scale()))
 
 
+def _blend_color(start: QColor, end: QColor, progress: float) -> QColor:
+    """Смешивает два цвета: 0 — start, 1 — end."""
+    progress = max(0.0, min(1.0, float(progress)))
+    return QColor(
+        round(start.red() + (end.red() - start.red()) * progress),
+        round(start.green() + (end.green() - start.green()) * progress),
+        round(start.blue() + (end.blue() - start.blue()) * progress),
+        round(start.alpha() + (end.alpha() - start.alpha()) * progress),
+    )
+
+
 class Divider(QFrame):
     """Тонкая горизонтальная линия."""
 
@@ -46,11 +57,13 @@ class Card(QFrame):
         title: str = "",
         hint: str = "",
         accent: bool = False,
+        action: QWidget | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.setObjectName("cardAccent" if accent else "card")
         self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
+        self._header: QHBoxLayout | None = None
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(scaled(20), scaled(18), scaled(20), scaled(20))
@@ -59,7 +72,15 @@ class Card(QFrame):
         if title:
             self.title_label = QLabel(title)
             self.title_label.setObjectName("cardTitle")
-            outer.addWidget(self.title_label)
+            if action is None:
+                outer.addWidget(self.title_label)
+            else:
+                self._header = QHBoxLayout()
+                self._header.setContentsMargins(0, 0, 0, 0)
+                self._header.setSpacing(scaled(8))
+                self._header.addWidget(self.title_label, 1)
+                self._header.addWidget(action, 0, Qt.AlignTop)
+                outer.addLayout(self._header)
         if hint:
             self.hint_label = QLabel(hint)
             self.hint_label.setObjectName("cardHint")
@@ -89,9 +110,11 @@ class Card(QFrame):
             layout.setSpacing(scaled(6))
         self.content.setContentsMargins(0, scaled(6), 0, 0)
         self.content.setSpacing(scaled(12))
+        if self._header is not None:
+            self._header.setSpacing(scaled(8))
 
 
-class AmountField(QWidget):
+class AmountField(QFrame):
     """Поле ввода числа с подписью единицы измерения."""
 
     valueChanged = Signal(float)
@@ -106,12 +129,15 @@ class AmountField(QWidget):
     ) -> None:
         super().__init__(parent)
         self.setObjectName("amountFieldLarge" if large else "amountField")
+        self.setProperty("focused", False)
         self._value = 0.0
         self._suffix = suffix
         self._placeholder = placeholder
+        self._large = large
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
+        self._layout = layout
+        layout.setContentsMargins(0, 0, scaled(12), 0)
         layout.setSpacing(scaled(6))
 
         self.edit = QLineEdit()
@@ -119,6 +145,7 @@ class AmountField(QWidget):
         self.edit.setPlaceholderText(placeholder)
         self.edit.setInputMethodHints(Qt.ImhFormattedNumbersOnly)
         self.edit.setMinimumWidth(48)
+        self.edit.installEventFilter(self)
         self.edit.textChanged.connect(self._on_text_changed)
         layout.addWidget(self.edit, 1)
 
@@ -131,8 +158,24 @@ class AmountField(QWidget):
         self.setMinimumWidth(110 if large else 96)
         self.refresh_scale()
 
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802 - совместимость с Qt
+        """Подсвечивает всё поле, пока фокус находится во вводе."""
+        if watched is self.edit and event.type() in (
+            QEvent.Type.FocusIn,
+            QEvent.Type.FocusOut,
+        ):
+            focused = event.type() == QEvent.Type.FocusIn
+            if bool(self.property("focused")) != focused:
+                self.setProperty("focused", focused)
+                self.style().unpolish(self)
+                self.style().polish(self)
+                self.update()
+        return super().eventFilter(watched, event)
+
     def refresh_scale(self) -> None:
         """Пересчитывает размеры поля под текущий масштаб интерфейса."""
+        self._layout.setContentsMargins(0, 0, scaled(14 if self._large else 12), 0)
+        self._layout.setSpacing(scaled(6))
         self.edit.setMinimumWidth(int(48 * max(0.8, current_scale())))
         if self._max_width:
             self.setMaximumWidth(scaled(self._max_width))
@@ -273,11 +316,19 @@ class Switch(QWidget):
     TRACK_W = 46
     TRACK_H = 26
     KNOB = 20
+    ANIMATION_MS = 220
 
     def __init__(self, checked: bool = False, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._checked = checked
         self._hover = False
+        self._progress = 1.0 if checked else 0.0
+
+        self._animation = QVariantAnimation(self)
+        self._animation.setDuration(self.ANIMATION_MS)
+        self._animation.setEasingCurve(QEasingCurve.InOutCubic)
+        self._animation.valueChanged.connect(self._set_progress)
+
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setFixedSize(self.sizeHint())
@@ -286,13 +337,27 @@ class Switch(QWidget):
     def isChecked(self) -> bool:  # noqa: N802 - совместимость с Qt
         return self._checked
 
-    def setChecked(self, checked: bool) -> None:  # noqa: N802
+    def setChecked(self, checked: bool, animate: bool = True) -> None:  # noqa: N802
         checked = bool(checked)
         if checked == self._checked:
             return
         self._checked = checked
-        self.update()
+        self._animate_to(1.0 if checked else 0.0, animate)
         self.toggled.emit(checked)
+
+    def _animate_to(self, target: float, animate: bool) -> None:
+        """Запускает анимацию бегунка или сразу ставит конечное положение."""
+        self._animation.stop()
+        if not animate or not self.isVisible():
+            self._set_progress(target)
+            return
+        self._animation.setStartValue(self._progress)
+        self._animation.setEndValue(target)
+        self._animation.start()
+
+    def _set_progress(self, value: float) -> None:
+        self._progress = max(0.0, min(1.0, float(value)))
+        self.update()
 
     def sizeHint(self) -> QSize:  # noqa: N802
         scale = current_scale()
@@ -328,9 +393,14 @@ class Switch(QWidget):
     # -- отрисовка -------------------------------------------------------
     def paintEvent(self, event) -> None:  # noqa: N802
         palette = current_palette()
-        track = QColor(palette["accent"] if self._checked else palette["border_strong"])
-        if not self._checked and self._hover:
-            track = QColor(palette["text_faint"])
+        progress = max(0.0, min(1.0, self._progress))
+
+        off_color = palette["text_faint"] if self._hover else palette["border_strong"]
+        track = _blend_color(
+            QColor(off_color),
+            QColor(palette["accent"]),
+            progress,
+        )
 
         scale = current_scale()
         radius = self.height() / 2
@@ -343,8 +413,8 @@ class Switch(QWidget):
         painter.setBrush(track)
         painter.drawRoundedRect(0, 0, self.width(), self.height(), radius, radius)
 
-        knob_color = QColor(palette["surface"] if self._checked else "#ffffff")
-        knob_x = (self.width() - knob - margin) if self._checked else margin
+        knob_color = _blend_color(QColor("#ffffff"), QColor(palette["surface"]), progress)
+        knob_x = margin + round((self.width() - knob - 2 * margin) * progress)
         painter.setBrush(knob_color)
         painter.drawEllipse(knob_x, (self.height() - knob) // 2, knob, knob)
 
@@ -467,34 +537,81 @@ class SummaryRow(QWidget):
         self.layout().setSpacing(scaled(12))
 
 
-class PriceBlock(QWidget):
+class MetricTile(QFrame):
+    """Компактная метрика: подпись сверху, значение снизу."""
+
+    def __init__(
+        self,
+        label: str,
+        value: str = "—",
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setObjectName("metricTile")
+        self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
+
+        self._layout = QVBoxLayout(self)
+        self._layout.setContentsMargins(scaled(12), scaled(10), scaled(12), scaled(10))
+        self._layout.setSpacing(scaled(4))
+
+        self.label = QLabel(label)
+        self.label.setObjectName("metricLabel")
+        self._layout.addWidget(self.label)
+
+        self.value = QLabel(value)
+        self.value.setObjectName("metricValue")
+        self._layout.addWidget(self.value)
+
+    def setValue(self, value: str) -> None:  # noqa: N802
+        self.value.setText(value)
+
+    def refresh_scale(self) -> None:
+        """Пересчитывает отступы метрики под текущий масштаб интерфейса."""
+        self._layout.setContentsMargins(scaled(12), scaled(10), scaled(12), scaled(10))
+        self._layout.setSpacing(scaled(4))
+
+
+class PriceBlock(QFrame):
     """Крупный блок с итоговой ценой."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(scaled(2))
+        self.setObjectName("pricePanel")
+        self.setProperty("empty", True)
+        self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
+
+        self._layout = QVBoxLayout(self)
+        self._layout.setContentsMargins(scaled(18), scaled(14), scaled(18), scaled(16))
+        self._layout.setSpacing(scaled(2))
 
         self.label = QLabel("Цена для клиента")
         self.label.setObjectName("priceLabel")
-        layout.addWidget(self.label)
+        self._layout.addWidget(self.label)
 
-        self.value = QLabel("0 ₽")
+        self.value = QLabel("—")
         self.value.setObjectName("priceValue")
-        layout.addWidget(self.value)
+        self.value.setProperty("empty", True)
+        self._layout.addWidget(self.value)
 
         self.hint = QLabel("")
         self.hint.setObjectName("priceHint")
-        layout.addWidget(self.hint)
+        self._layout.addWidget(self.hint)
 
-    def setValue(self, value: str, hint: str = "") -> None:  # noqa: N802
+    def setValue(self, value: str, hint: str = "", empty: bool = False) -> None:  # noqa: N802
         self.value.setText(value)
         self.hint.setText(hint)
+        if bool(self.property("empty")) != empty:
+            self.setProperty("empty", empty)
+            self.value.setProperty("empty", empty)
+            for widget in (self, self.value):
+                widget.style().unpolish(widget)
+                widget.style().polish(widget)
+                widget.update()
 
     def refresh_scale(self) -> None:
         """Пересчитывает отступы блока под текущий масштаб интерфейса."""
-        self.layout().setSpacing(scaled(2))
+        self._layout.setContentsMargins(scaled(18), scaled(14), scaled(18), scaled(16))
+        self._layout.setSpacing(scaled(2))
 
 
 class ButtonRow(QWidget):
@@ -525,6 +642,7 @@ __all__ = (
     "Divider",
     "FieldRow",
     "label_block",
+    "MetricTile",
     "PriceBlock",
     "SegmentedControl",
     "SummaryRow",

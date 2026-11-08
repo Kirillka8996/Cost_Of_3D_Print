@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QPointF, Qt
+from PySide6.QtCore import QRectF, QPointF, Qt
 from PySide6.QtGui import (
     QColor,
     QIcon,
@@ -165,6 +165,36 @@ def _draw_dollar(
     painter.drawPath(transform.map(_dollar_path()))
 
 
+def _draw_calc_icon(painter: QPainter, size: int, unit: float, color: str) -> None:
+    """Иконка калькулятора: корпус с экраном и сеткой кнопок."""
+    c = QColor(color)
+
+    # корпус калькулятора
+    body = QPainterPath()
+    body.addRoundedRect(3.0 * unit, 3.0 * unit, 14.0 * unit, 14.0 * unit, 3.0 * unit, 3.0 * unit)
+    painter.fillPath(body, QColor(255, 255, 255))
+    painter.setPen(QPen(c))
+    painter.setBrush(Qt.NoBrush)
+    painter.drawRoundedRect(QRectF(3.0 * unit, 3.0 * unit, 14.0 * unit, 14.0 * unit), 3.0 * unit, 3.0 * unit)
+
+    # экран с нулём
+    screen = QPainterPath()
+    screen.addRoundedRect(5.0 * unit, 5.0 * unit, 10.0 * unit, 5.0 * unit, 2.0 * unit, 2.0 * unit)
+    painter.fillPath(screen, c.lighter(150))
+    painter.setPen(QPen(c))
+    font = painter.font()
+    font.setPixelSize(max(5, int(4.5 * unit)))
+    painter.setFont(font)
+    painter.drawText(QRectF(5.0 * unit, 5.0 * unit, 10.0 * unit, 5.0 * unit),
+                     Qt.AlignCenter, "0")
+
+    # кнопки: два ряда по три
+    painter.setBrush(c.darker(120))
+    for bx in (5.0 * unit, 9.0 * unit, 13.0 * unit):
+        for by in (11.0 * unit, 15.0 * unit):
+            painter.drawRoundedRect(QRectF(bx, by, 3.0 * unit, 3.0 * unit), 1.0 * unit, 1.0 * unit)
+
+
 def load_app_icon() -> QIcon:
     """Берёт иконку из assets/icon.png, иначе рисует её на лету."""
     if APP_ICON_FILE.exists():
@@ -193,6 +223,8 @@ def nav_icon(name: str, color: str | None = None, size: int = NAV_ICON_SIZE) -> 
     unit = size / 20.0
     if name == "calc":
         _draw_cube(painter, size, unit, color)
+    elif name == "calculator":
+        _draw_calc_icon(painter, size, unit, color)
     else:
         _draw_sliders(painter, unit, color)
     painter.end()
