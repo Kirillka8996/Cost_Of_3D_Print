@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from .models import MARKUP_CURRENCY, MARKUP_PERCENT, Settings
@@ -98,6 +99,130 @@ def apply_markup(
         margin=margin,
         price_per_gram=price_per_gram,
     )
+
+
+_TOKEN_PATTERN = re.compile(r"\s*(\d+(?:\.\d+)?|[+\-*/xX()%])")
+
+
+def _tokenize(expression: str) -> list[str]:
+    """Разбивает строку выражения на числа, операторы и скобки."""
+    tokens: list[str] = []
+    position = 0
+    text = expression.strip()
+    while position < len(text):
+        match = _TOKEN_PATTERN.match(text, position)
+        if match is None:
+            if not text[position:].strip():
+                break
+            raise ValueError(f"Неожиданный символ: {text[position]!r}")
+        tokens.append(match.group(1))
+        position = match.end()
+    return tokens
+
+
+class _ExpressionParser:
+    """Рекурсивный спуск: сумма → произведение → степень/число.
+
+    Флаг «процент» возвращается вместе со значением: так «200 + 10%»
+    считается как 220, а не как 200,1.
+    """
+
+    def __init__(self, tokens: list[str]) -> None:
+        self._tokens = tokens
+        self._position = 0
+
+    def parse(self) -> float:
+        if not self._tokens:
+            return 0.0
+        value = self._parse_sum()
+        if self._position != len(self._tokens):
+            raise ValueError("Выражение не закончилось правильно")
+        return value
+
+    def _peek(self) -> str | None:
+        if self._position < len(self._tokens):
+            return self._tokens[self._position]
+        return None
+
+    def _take(self) -> str | None:
+        token = self._peek()
+        if token is not None:
+            self._position += 1
+        return token
+
+    def _parse_sum(self) -> float:
+        value, is_percent = self._parse_product()
+        if is_percent:
+            value /= 100.0
+        while True:
+            operator = self._peek()
+            if operator not in ("+", "-"):
+                break
+            self._position += 1
+            right, right_percent = self._parse_product()
+            if right_percent:
+                # «200 + 10%» — процент от значения слева от оператора.
+                right = value * right / 100.0
+            value = value + right if operator == "+" else value - right
+        return value
+
+    def _parse_product(self) -> tuple[float, bool]:
+        value, is_percent = self._parse_factor()
+        while True:
+            operator = self._peek()
+            if operator not in ("*", "/"):
+                break
+            self._position += 1
+            if is_percent:
+                value /= 100.0
+                is_percent = False
+            right, right_percent = self._parse_factor()
+            if right_percent:
+                right /= 100.0
+            if operator == "*":
+                value = value * right
+            else:
+                if right == 0:
+                    raise ZeroDivisionError("Деление на ноль")
+                value = value / right
+        return value, is_percent
+
+    def _parse_factor(self) -> tuple[float, bool]:
+        token = self._take()
+        if token is None:
+            raise ValueError("Не хватает числа в выражении")
+        if token == "(":
+            value = self._parse_sum()
+            closing = self._take()
+            if closing != ")":
+                raise ValueError("Не хватает закрывающей скобки")
+        elif token in ("+", "-"):
+            value, inner_percent = self._parse_factor()
+            value = -value if token == "-" else value
+            if not inner_percent and self._peek() == "%":
+                self._take()
+                return value, True
+            return value, inner_percent
+        elif token in ("*", "/", "%"):
+            raise ValueError("Не хватает числа в выражении")
+        else:
+            value = float(token)
+
+        if self._peek() == "%":
+            self._take()
+            return value, True
+        return value, False
+
+
+def evaluate_expression(expression: str) -> float:
+    """Вычисляет выражение: числа, + − × ÷, скобки и проценты.
+
+    Примеры: «(2+3)*4» → 20, «200+10%» → 220, «200*10%» → 20.
+    """
+    # Кнопки калькулятора шлют Unicode-символы: ×, ÷, − — приводим к ASCII.
+    normalized = expression.replace("×", "*").replace("÷", "/").replace("−", "-")
+    tokens = _tokenize(normalized)
+    return _ExpressionParser(tokens).parse()
 
 
 def estimate_hourly_price(settings: Settings, hours: float = 1.0) -> float:

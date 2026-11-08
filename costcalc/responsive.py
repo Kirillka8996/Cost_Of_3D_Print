@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Sequence
 
 from PySide6.QtWidgets import QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtCore import Qt
 
 from .widgets import scaled
 
@@ -13,7 +14,7 @@ SIDEBAR_COMPACT_WIDTH = 78
 SIDEBAR_MARGIN = 18
 SIDEBAR_COMPACT_MARGIN = 8
 SIDEBAR_COMPACT_BELOW = 1060
-GRID_TWO_COLUMNS_ABOVE = 1080
+GRID_TWO_COLUMNS_ABOVE = 950
 GRID_SIDE_MAX_RATIO = 0.48
 MAX_CONTENT_WIDTH = 1300
 MIN_CONTENT_WIDTH = 320
@@ -70,6 +71,7 @@ class ResponsiveGrid(QWidget):
         self._two_columns_above = two_columns_above
         self._side_max_ratio = side_max_ratio
         self._cards: list[QWidget] = []
+        self._column_hints: list[int | None] = []
         self._columns = 0
 
         self._left = self._make_column()
@@ -84,21 +86,28 @@ class ResponsiveGrid(QWidget):
     @staticmethod
     def _make_column() -> QWidget:
         column = QWidget()
-        column.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
+        column.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
         layout = QVBoxLayout(column)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(COLUMN_SPACING)
         return column
 
     # -- содержимое ------------------------------------------------------
-    def add_card(self, card: QWidget) -> QWidget:
+    def add_card(self, card: QWidget, column: int | None = None) -> QWidget:
+        """Добавляет карточку; column=0/1 задаёт колонку в широком режиме."""
         self._cards.append(card)
+        self._column_hints.append(column if column in (0, 1) else None)
         self._relayout(self._columns)
         return card
 
-    def add_cards(self, cards: Sequence[QWidget]) -> None:
-        for card in cards:
-            self.add_card(card)
+    def add_cards(
+        self,
+        cards: Sequence[QWidget],
+        columns: Sequence[int | None] | None = None,
+    ) -> None:
+        for index, card in enumerate(cards):
+            hint = columns[index] if columns is not None and index < len(columns) else None
+            self.add_card(card, hint)
 
     def cards(self) -> tuple[QWidget, ...]:
         return tuple(self._cards)
@@ -125,10 +134,15 @@ class ResponsiveGrid(QWidget):
         self._take(self._right.layout())
 
         if columns >= 2 and len(self._cards) > 1:
-            half = (len(self._cards) + 1) // 2
-            for index, card in enumerate(self._cards):
-                target = self._left if index < half else self._right
-                target.layout().addWidget(card)
+            if any(hint is not None for hint in self._column_hints):
+                for card, hint in zip(self._cards, self._column_hints):
+                    target = self._right if hint == 1 else self._left
+                    target.layout().addWidget(card, 0, Qt.AlignTop)
+            else:
+                half = (len(self._cards) + 1) // 2
+                for index, card in enumerate(self._cards):
+                    target = self._left if index < half else self._right
+                    target.layout().addWidget(card, 0, Qt.AlignTop)
             self._right.setVisible(True)
         else:
             for card in self._cards:

@@ -28,7 +28,8 @@ def money(value: float, decimals: int = 2) -> str:
 def percent(value: float, decimals: int = 1) -> str:
     integer, fraction, negative = _split(value, decimals)
     sign = "-" if negative else ""
-    return f"{sign}{integer}{',' + fraction}%"
+    body = f"{integer}{',' + fraction if decimals else ''}"
+    return f"{sign}{body}%"
 
 
 def hours_text(hours: float) -> str:

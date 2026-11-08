@@ -8,7 +8,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from costcalc.calculator import apply_markup, calculate, estimate_hourly_price
+from costcalc.calculator import (
+    apply_markup,
+    calculate,
+    estimate_hourly_price,
+    evaluate_expression,
+)
 from costcalc.format import hours_text, money, percent, price_per_gram_text
 from costcalc.models import MARKUP_CURRENCY, MARKUP_PERCENT, Settings, parse_number
 
@@ -126,6 +131,7 @@ class FormatTests(unittest.TestCase):
     def test_percent(self):
         self.assertEqual(percent(30.0), "30,0%")
         self.assertEqual(percent(1234.56), "1\u00a0234,6%")
+        self.assertEqual(percent(30.0, 0), "30%")
 
     def test_hours(self):
         self.assertEqual(hours_text(2.0), "2\u00a0ч")
@@ -134,6 +140,40 @@ class FormatTests(unittest.TestCase):
     def test_price_per_gram(self):
         self.assertEqual(price_per_gram_text(0), "—")
         self.assertEqual(price_per_gram_text(13.0), "13,00\u00a0₽ / \u00a0г")
+
+
+class EvaluateExpressionTests(unittest.TestCase):
+    def test_plain_arithmetic(self):
+        self.assertAlmostEqual(evaluate_expression("2+3*4"), 14.0)
+        self.assertAlmostEqual(evaluate_expression("10-2*3"), 4.0)
+
+    def test_parentheses(self):
+        self.assertAlmostEqual(evaluate_expression("(2+3)*4"), 20.0)
+        self.assertAlmostEqual(evaluate_expression("2*(3+4)-5"), 9.0)
+
+    def test_division(self):
+        self.assertAlmostEqual(evaluate_expression("10/2-3"), 2.0)
+
+    def test_unicode_operators(self):
+        self.assertAlmostEqual(evaluate_expression("2+3×4"), 14.0)
+        self.assertAlmostEqual(evaluate_expression("10÷2−3"), 2.0)
+
+    def test_percent(self):
+        self.assertAlmostEqual(evaluate_expression("10%"), 0.1)
+        self.assertAlmostEqual(evaluate_expression("200+10%"), 220.0)
+        self.assertAlmostEqual(evaluate_expression("200-10%"), 180.0)
+        self.assertAlmostEqual(evaluate_expression("200*10%"), 20.0)
+        self.assertAlmostEqual(evaluate_expression("200/10%"), 2000.0)
+        self.assertAlmostEqual(evaluate_expression("(2+3)%"), 0.05)
+        self.assertAlmostEqual(evaluate_expression("100+10%+10%"), 121.0)
+
+    def test_unbalanced_expression_raises(self):
+        with self.assertRaises(ValueError):
+            evaluate_expression("(2+3")
+
+    def test_division_by_zero_raises(self):
+        with self.assertRaises(ZeroDivisionError):
+            evaluate_expression("5/0")
 
 
 if __name__ == "__main__":
