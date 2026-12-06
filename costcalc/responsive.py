@@ -112,6 +112,24 @@ class ResponsiveGrid(QWidget):
     def cards(self) -> tuple[QWidget, ...]:
         return tuple(self._cards)
 
+    def activate_layouts(self) -> None:
+        """Принудительно пересчитывает раскладку карточек.
+
+        Qt не всегда обновляет высоту карточек с переносами текста до
+        первого показа окна: из-за этого поля и подсказки могут наложиться.
+        """
+        for card in self._cards:
+            layout = card.layout()
+            if layout is not None:
+                layout.activate()
+        for column in (self._left, self._right):
+            layout = column.layout()
+            if layout is not None:
+                layout.activate()
+        layout = self.layout()
+        if layout is not None:
+            layout.activate()
+
     def refresh_scale(self) -> None:
         """Пересчитывает отступы между колонками под текущий масштаб."""
         self.layout().setSpacing(scaled(COLUMN_SPACING))

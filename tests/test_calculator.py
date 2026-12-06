@@ -9,10 +9,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from costcalc.calculator import (
+    apply_discount,
     apply_markup,
     calculate,
     estimate_hourly_price,
+    estimate_print_hours,
     evaluate_expression,
+    margin_percent,
 )
 from costcalc.format import hours_text, money, percent, price_per_gram_text
 from costcalc.models import MARKUP_CURRENCY, MARKUP_PERCENT, Settings, parse_number
@@ -70,6 +73,26 @@ class CalculateTests(unittest.TestCase):
         settings = Settings(printer_power_watts=0.0, printer_amortization_hour=0.0)
         self.assertEqual(calculate(50.0, 10.0, settings).total_cost, 50.0 * 1.5)
 
+    def test_quantity_multiplies_costs(self):
+        result = calculate(grams=120.0, hours=2.5, settings=self.settings, quantity=3)
+
+        self.assertEqual(result.quantity, 3)
+        self.assertAlmostEqual(result.plastic_cost, 540.0)
+        self.assertAlmostEqual(result.amortization_cost, 900.0)
+        self.assertAlmostEqual(result.electricity_cost, 11.25)
+        self.assertAlmostEqual(result.total_cost, 1451.25)
+        self.assertAlmostEqual(result.unit_cost, 483.75)
+        self.assertAlmostEqual(result.plastic_grams, 360.0)
+        self.assertAlmostEqual(result.hours, 7.5)
+        # цена за грамм и за час не зависят от размера партии
+        self.assertAlmostEqual(result.cost_per_gram, 483.75 / 120.0)
+        self.assertAlmostEqual(result.cost_per_hour, 193.5)
+
+    def test_quantity_is_at_least_one(self):
+        self.assertEqual(calculate(10.0, 1.0, self.settings, quantity=0).quantity, 1)
+        self.assertEqual(calculate(10.0, 1.0, self.settings, quantity=-5).quantity, 1)
+        self.assertEqual(calculate(10.0, 1.0, self.settings, quantity=2.6).quantity, 3)
+
 
 class MarkupTests(unittest.TestCase):
     def test_percent_markup(self):
@@ -93,6 +116,28 @@ class MarkupTests(unittest.TestCase):
     def test_unknown_mode(self):
         with self.assertRaises(ValueError):
             apply_markup(100.0, 10.0, "nonsense")
+
+
+class DiscountTests(unittest.TestCase):
+    def test_discount_reduces_price(self):
+        result = apply_discount(1000.0, 10.0)
+        self.assertAlmostEqual(result.discount_amount, 100.0)
+        self.assertAlmostEqual(result.final_price, 900.0)
+        self.assertAlmostEqual(result.discount_percent, 10.0)
+
+    def test_zero_and_negative_discount(self):
+        self.assertAlmostEqual(apply_discount(500.0, 0.0).final_price, 500.0)
+        self.assertAlmostEqual(apply_discount(500.0, -20.0).final_price, 500.0)
+
+    def test_discount_cannot_exceed_price(self):
+        result = apply_discount(500.0, 150.0)
+        self.assertAlmostEqual(result.discount_amount, 500.0)
+        self.assertAlmostEqual(result.final_price, 0.0)
+
+    def test_margin_percent(self):
+        self.assertAlmostEqual(margin_percent(500.0, 900.0), 400.0 / 900.0 * 100.0)
+        self.assertAlmostEqual(margin_percent(500.0, 500.0), 0.0)
+        self.assertEqual(margin_percent(500.0, 0.0), 0.0)
 
 
 class SettingsTests(unittest.TestCase):
@@ -119,6 +164,23 @@ class SettingsTests(unittest.TestCase):
         self.assertAlmostEqual(estimate_hourly_price(settings), 20.0 * 1.5 + 121.5)
 
 
+class EstimatePrintHoursTests(unittest.TestCase):
+    def test_uses_grams_and_speed(self):
+        settings = Settings(print_speed_grams_per_hour=20.0)
+        self.assertAlmostEqual(estimate_print_hours(50.0, settings), 2.5)
+        self.assertAlmostEqual(estimate_print_hours(10.0, settings), 0.5)
+
+    def test_returns_none_without_data(self):
+        settings = Settings(print_speed_grams_per_hour=20.0)
+        self.assertIsNone(estimate_print_hours(0.0, settings))
+        self.assertIsNone(estimate_print_hours(-5.0, settings))
+        self.assertIsNone(estimate_print_hours(50.0, Settings(print_speed_grams_per_hour=0.0)))
+
+    def test_custom_speed(self):
+        settings = Settings(print_speed_grams_per_hour=12.5)
+        self.assertAlmostEqual(estimate_print_hours(25.0, settings), 2.0)
+
+
 class FormatTests(unittest.TestCase):
     def test_money(self):
         self.assertEqual(money(0), "0,00\u00a0₽")
@@ -135,7 +197,8 @@ class FormatTests(unittest.TestCase):
 
     def test_hours(self):
         self.assertEqual(hours_text(2.0), "2\u00a0ч")
-        self.assertEqual(hours_text(2.5), "2,50\u00a0ч")
+        self.assertEqual(hours_text(2.5), "2,5\u00a0ч")
+        self.assertEqual(hours_text(0.75), "0,75\u00a0ч")
 
     def test_price_per_gram(self):
         self.assertEqual(price_per_gram_text(0), "—")

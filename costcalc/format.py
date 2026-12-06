@@ -17,26 +17,34 @@ def _split(value: float, decimals: int) -> tuple[str, str, bool]:
     return integer, fraction, quantized < 0 and quantized != 0
 
 
-def money(value: float, decimals: int = 2) -> str:
-    """«1 234,50 ₽» — с неразрывными пробелами и запятой."""
+def number(value: float, decimals: int = 2) -> str:
+    """«1 234,50» — число без единиц измерения, с неразрывными пробелами."""
     integer, fraction, negative = _split(value, decimals)
     sign = "-" if negative else ""
-    body = f"{integer}{',' + fraction if decimals else ''}"
-    return f"{sign}{body}{NBSP}₽"
+    return f"{sign}{integer}{',' + fraction if decimals else ''}"
+
+
+def money(value: float, decimals: int = 2) -> str:
+    """«1 234,50 ₽» — с неразрывными пробелами и запятой."""
+    return f"{number(value, decimals)}{NBSP}₽"
 
 
 def percent(value: float, decimals: int = 1) -> str:
-    integer, fraction, negative = _split(value, decimals)
-    sign = "-" if negative else ""
-    body = f"{integer}{',' + fraction if decimals else ''}"
-    return f"{sign}{body}%"
+    return f"{number(value, decimals)}%"
 
 
 def hours_text(hours: float) -> str:
     """«2,5 ч» для подсказок."""
     if abs(hours - round(hours)) < 1e-9:
         return f"{int(round(hours))}{NBSP}ч"
-    return f"{hours:.2f}".replace(".", ",") + f"{NBSP}ч"
+    text = f"{hours:.2f}".rstrip("0").rstrip(".").replace(".", ",")
+    return text + f"{NBSP}ч"
+
+
+def grams_text(grams: float) -> str:
+    """«120 г» без лишних нулей."""
+    text = f"{max(0.0, float(grams)):.1f}".rstrip("0").rstrip(".")
+    return f"{text.replace('.', ',')}{NBSP}г"
 
 
 def price_per_gram_text(value: float) -> str:

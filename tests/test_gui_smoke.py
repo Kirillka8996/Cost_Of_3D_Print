@@ -77,7 +77,9 @@ class GuiSmokeTests(unittest.TestCase):
         page.grams_field.setValue(120)
         page.hours_field.setValue(2)
         page.minutes_field.setValue(30)
+        page.quantity_field.setValue(1)
         page.markup_field.setValue(30)
+        page.discount_field.setValue(0)
         page.markup_mode.setCurrentIndex(0)
         self.app.processEvents()
         # сброс калькулятора между тестами, чтобы не мешали остаточные значения
@@ -100,6 +102,42 @@ class GuiSmokeTests(unittest.TestCase):
         self.assertEqual(page.markup_field.suffix(), "\u00a0₽")
         self.assertEqual(page.price_block.value.text(), money(733.75))
         page.markup_mode.setCurrentIndex(0)
+
+    def test_quantity_multiplies_the_whole_order(self):
+        page = self.window.calc_page
+        page.quantity_field.setValue(3)
+        self.app.processEvents()
+
+        self.assertEqual(page.quantity(), 3)
+        self.assertEqual(page.total_value.text(), money(1451.25))
+        self.assertIn("3", page.total_label.text())
+        self.assertIn("483,75", page.cost_hint.text())  # себестоимость детали
+        self.assertIn("3 шт", page.price_block.label.text())
+        self.assertEqual(page.price_block.value.text(), money(1886.63))
+        self.assertEqual(page.unit_price_row.value.text(), money(628.88))
+        self.assertIn("3 шт", page.price_block.hint.text())
+        self.assertIn("360", page.quantity_hint.text())  # вес всей партии
+
+    def test_discount_reduces_the_price(self):
+        page = self.window.calc_page
+        page.discount_field.setValue(10)
+        self.app.processEvents()
+
+        # 628,875 ₽ − 10 % = 565,9875 ₽
+        self.assertEqual(page.price_block.value.text(), money(565.99))
+        self.assertEqual(page.discount_row.value.text(), money(62.89))
+        self.assertEqual(page.unit_price_row.value.text(), money(565.99))
+        self.assertIn("скидка", page.price_block.hint.text())
+
+    def test_quantity_and_discount_are_saved(self):
+        page = self.window.calc_page
+        page.quantity_field.setValue(4)
+        page.discount_field.setValue(15)
+        self.app.processEvents()
+
+        state = self.store.load_state()["calc"]
+        self.assertEqual(state["quantity"], 4)
+        self.assertEqual(state["discount"], 15)
 
     def test_navigation(self):
         self.window.select_page("settings")
@@ -198,6 +236,90 @@ class GuiSmokeTests(unittest.TestCase):
         # После результата цифра начинает новое выражение, а не дописывается.
         page._buttons["7"].click()
         self.assertEqual(page.display.text(), "7")
+
+    def test_calculator_clear_history_requires_confirmation(self):
+        window = self.window
+        page = window.calculator_page
+        window.select_page("calculator")
+        self.app.processEvents()
+        page._clear_history()
+
+        for text in ("2", "+", "2"):
+            page._buttons[text].click()
+        page._buttons["="].click()
+        self.assertEqual(len(page._history_entries), 1)
+
+        button = page.clear_history_button
+        button.click()
+        self.assertEqual(len(page._history_entries), 1)
+        self.assertTrue(button.isArmed())
+        self.assertEqual(button.text(), "Точно?")
+
+        button.click()
+        self.assertEqual(page._history_entries, [])
+        self.assertFalse(button.isArmed())
+        self.assertEqual(button.text(), "Очистить")
+        self.assertFalse(button.isEnabled())
+
+    def test_calculator_clear_history_can_be_cancelled(self):
+        window = self.window
+        page = window.calculator_page
+        window.select_page("calculator")
+        self.app.processEvents()
+        page._clear_history()
+
+        for text in ("3", "+", "4"):
+            page._buttons[text].click()
+        page._buttons["="].click()
+        button = page.clear_history_button
+
+        button.click()
+        self.assertTrue(button.isArmed())
+        button.reset()
+        self.assertFalse(button.isArmed())
+        self.assertEqual(button.text(), "Очистить")
+        self.assertEqual(len(page._history_entries), 1)
+
+    def test_calc_reset_requires_confirmation(self):
+        page = self.window.calc_page
+        page.grams_field.setValue(120)
+        self.app.processEvents()
+
+        button = page.reset_button
+        button.click()
+        self.assertEqual(page.grams(), 120)
+        self.assertTrue(button.isArmed())
+        self.assertEqual(button.text(), "Точно?")
+
+        button.click()
+        self.assertEqual(page.grams(), 0)
+        self.assertFalse(button.isArmed())
+        self.assertEqual(button.text(), "Очистить")
+
+    def test_grams_hint_estimates_print_time(self):
+        window = self.window
+        page = window.calc_page
+        settings_page = window.settings_page
+
+        settings_page.speed_field.setValue(20)
+        page.grams_field.setValue(50)
+        self.app.processEvents()
+        self.assertIn("2,5", page.grams_hint.text())
+        self.assertIn("20", page.grams_hint.text())
+        self.assertIn("г/ч", page.grams_hint.text())
+
+        settings_page.speed_field.setValue(10)
+        self.app.processEvents()
+        self.assertIn("5", page.grams_hint.text())
+
+        settings_page.speed_field.setValue(0)
+        self.app.processEvents()
+        self.assertIn("настройках", page.grams_hint.text())
+
+        page.grams_field.setValue(0)
+        settings_page.speed_field.setValue(20)
+        self.app.processEvents()
+        self.assertEqual(page.grams_hint.text(), "")
 
     def test_calculator_backspace_respects_cursor(self):
         page = self.window.calculator_page

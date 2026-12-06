@@ -8,20 +8,27 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
-    QPushButton,
     QScrollArea,
     QVBoxLayout,
     QWidget,
 )
 
-from ..calculator import apply_markup, calculate, estimate_hourly_price
+from ..calculator import (
+    apply_discount,
+    apply_markup,
+    calculate,
+    estimate_hourly_price,
+    estimate_print_hours,
+    margin_percent,
+)
 from ..db import SettingsStore
-from ..format import NBSP, hours_text, money, percent, price_per_gram_text
+from ..format import NBSP, grams_text, hours_text, money, percent, price_per_gram_text
 from ..models import MARKUP_CURRENCY, MARKUP_PERCENT, Settings
 from ..responsive import ContentColumn, ResponsiveGrid
 from ..widgets import (
     AmountField,
     Card,
+    ConfirmButton,
     MetricTile,
     PriceBlock,
     SegmentedControl,
@@ -55,6 +62,7 @@ class CalcPage(QWidget):
         content = QWidget()
         content.setObjectName("root")
         scroll.setWidget(content)
+        self._content = content
 
         layout = QVBoxLayout(content)
         self._page_layout = layout
@@ -71,7 +79,8 @@ class CalcPage(QWidget):
         column.add(title)
 
         subtitle = QLabel(
-            "Укажите расход пластика и время печати — себестоимость посчитается сразу."
+            "Укажите расход пластика и время печати — себестоимость посчитается сразу. "
+            "Количество деталей и скидка помогут посчитать оптовый заказ."
         )
         subtitle.setObjectName("pageSubtitle")
         column.add(subtitle)
@@ -83,18 +92,20 @@ class CalcPage(QWidget):
         column.add(self.grid)
 
         self._load_state()
+        self._activate_layouts()
 
     # -- построение ------------------------------------------------------
     def _build_usage_card(self) -> Card:
-        reset_button = QPushButton("Очистить")
-        reset_button.setObjectName("linkButton")
-        reset_button.setCursor(Qt.PointingHandCursor)
-        reset_button.clicked.connect(self._reset_inputs)
+        self.reset_button = ConfirmButton("Очистить")
+        self.reset_button.setObjectName("linkButton")
+        self.reset_button.setCursor(Qt.PointingHandCursor)
+        self.reset_button.confirmed.connect(self._reset_inputs)
 
         card = Card(
             "Расход материала и время",
-            "Пластик считается по весу расхода, амортизация и электричество — по времени печати.",
-            action=reset_button,
+            "Пластик считается по весу расхода, амортизация и электричество — по времени "
+            "печати. Расход и время указывайте на одну деталь — количество их умножит.",
+            action=self.reset_button,
         )
 
         row = QHBoxLayout()
@@ -109,6 +120,11 @@ class CalcPage(QWidget):
         self.grams_field = AmountField(suffix="г", placeholder="0", large=True, max_width=210)
         self.grams_field.valueChanged.connect(self._recalculate)
         grams_box.addWidget(self.grams_field)
+
+        self.grams_hint = QLabel("")
+        self.grams_hint.setObjectName("cardHint")
+        self.grams_hint.setWordWrap(True)
+        grams_box.addWidget(self.grams_hint)
         row.addLayout(grams_box)
 
         time_box = QVBoxLayout()
@@ -128,8 +144,30 @@ class CalcPage(QWidget):
         time_box.addLayout(time_row)
         row.addLayout(time_box)
         row.addStretch(1)
-
         card.add_layout(row)
+
+        quantity_row = QHBoxLayout()
+        self._quantity_row = quantity_row
+        quantity_row.setSpacing(scaled(12))
+
+        quantity_box = QVBoxLayout()
+        quantity_box.setSpacing(scaled(6))
+        quantity_label = QLabel("Количество деталей")
+        quantity_label.setObjectName("fieldLabel")
+        quantity_box.addWidget(quantity_label)
+        self.quantity_field = AmountField(suffix="шт", placeholder="1", max_width=150)
+        self.quantity_field.setToolTip(
+            "Сколько одинаковых деталей в заказе: расход и время умножатся на это число."
+        )
+        self.quantity_field.valueChanged.connect(self._recalculate)
+        quantity_box.addWidget(self.quantity_field)
+        quantity_row.addLayout(quantity_box)
+
+        self.quantity_hint = QLabel("")
+        self.quantity_hint.setObjectName("cardHint")
+        self.quantity_hint.setWordWrap(True)
+        quantity_row.addWidget(self.quantity_hint, 1, Qt.AlignVCenter)
+        card.add_layout(quantity_row)
         return card
 
     def _build_cost_card(self) -> Card:
@@ -151,6 +189,7 @@ class CalcPage(QWidget):
         self._total_layout.setSpacing(scaled(12))
         total_label = QLabel("Итого себестоимость")
         total_label.setObjectName("totalLabel")
+        self.total_label = total_label
         self._total_layout.addWidget(total_label)
         self._total_layout.addStretch(1)
         self.total_value = QLabel("0 ₽")
@@ -180,12 +219,28 @@ class CalcPage(QWidget):
         self._toggle_row.addStretch(1)
         card.add_layout(self._toggle_row)
 
+        self._discount_row = QHBoxLayout()
+        self._discount_row.setSpacing(scaled(10))
+        discount_label = QLabel("Скидка")
+        discount_label.setObjectName("fieldLabel")
+        self._discount_row.addWidget(discount_label)
+        self.discount_field = AmountField(suffix="%", placeholder="0", max_width=150)
+        self.discount_field.setToolTip(
+            "Скидка считается от цены с наценкой и уменьшает итоговую сумму заказа."
+        )
+        self.discount_field.valueChanged.connect(self._recalculate)
+        self._discount_row.addWidget(self.discount_field)
+        self._discount_row.addStretch(1)
+        card.add_layout(self._discount_row)
+
         self.price_block = PriceBlock()
         card.add(self.price_block)
 
         self.markup_row = MetricTile("Наценка")
         self.markup_percent_row = MetricTile("Наценка, %")
         self.margin_row = MetricTile("Рентабельность")
+        self.discount_row = MetricTile("Скидка")
+        self.unit_price_row = MetricTile("Цена за деталь")
         self.per_gram_row = MetricTile("Цена за грамм")
         self._metrics_grid = QGridLayout()
         self._metrics_grid.setHorizontalSpacing(scaled(10))
@@ -193,7 +248,9 @@ class CalcPage(QWidget):
         self._metrics_grid.addWidget(self.markup_row, 0, 0)
         self._metrics_grid.addWidget(self.markup_percent_row, 0, 1)
         self._metrics_grid.addWidget(self.margin_row, 1, 0)
-        self._metrics_grid.addWidget(self.per_gram_row, 1, 1)
+        self._metrics_grid.addWidget(self.discount_row, 1, 1)
+        self._metrics_grid.addWidget(self.unit_price_row, 2, 0)
+        self._metrics_grid.addWidget(self.per_gram_row, 2, 1)
         card.add_layout(self._metrics_grid)
         return card
 
@@ -211,6 +268,14 @@ class CalcPage(QWidget):
         super().resizeEvent(event)
         self._sync_column_width()
 
+    def _activate_layouts(self) -> None:
+        """Пересчитывает высоты карточек после изменения их содержимого."""
+        self.grid.activate_layouts()
+        self._column.box.activate()
+        layout = self._content.layout()
+        if layout is not None:
+            layout.activate()
+
     def refresh_scale(self) -> None:
         """Пересчитывает отступы страницы под текущий масштаб интерфейса."""
         self._page_layout.setContentsMargins(
@@ -219,7 +284,9 @@ class CalcPage(QWidget):
         self._page_layout.setSpacing(scaled(16))
         self._usage_row.setSpacing(scaled(20))
         self._time_row.setSpacing(scaled(10))
+        self._quantity_row.setSpacing(scaled(12))
         self._toggle_row.setSpacing(scaled(12))
+        self._discount_row.setSpacing(scaled(10))
         self._metrics_grid.setHorizontalSpacing(scaled(10))
         self._metrics_grid.setVerticalSpacing(scaled(10))
         self._total_layout.setContentsMargins(
@@ -227,6 +294,7 @@ class CalcPage(QWidget):
         )
         self._total_layout.setSpacing(scaled(12))
         self._sync_column_width()
+        self._activate_layouts()
 
     # -- данные ----------------------------------------------------------
     def apply_settings(self, settings: Settings) -> None:
@@ -239,6 +307,42 @@ class CalcPage(QWidget):
     def hours(self) -> float:
         return self.hours_field.value() + self.minutes_field.value() / 60.0
 
+    def quantity(self) -> int:
+        """Количество деталей в заказе: минимум одна."""
+        return max(1, int(round(self.quantity_field.value())))
+
+    def discount(self) -> float:
+        return self.discount_field.value()
+
+    def _update_quantity_hint(self, grams: float, hours: float) -> None:
+        """Показывает вес и время всей партии, если деталей больше одной."""
+        quantity = self.quantity()
+        if quantity <= 1:
+            self.quantity_hint.setText("")
+            return
+        self.quantity_hint.setText(
+            f"Партия: {grams_text(grams * quantity)}"
+            f"  ·  {hours_text(hours * quantity)}"
+        )
+
+    def _update_grams_hint(self, grams: float) -> None:
+        """Показывает оценку времени печати по весу и скорости из настроек."""
+        if grams <= 0:
+            self.grams_hint.setText("")
+            return
+        estimated = estimate_print_hours(grams, self._settings)
+        if estimated is None:
+            self.grams_hint.setText(
+                "Укажите средний расход пластика в настройках — "
+                "покажем оценку времени."
+            )
+            return
+        speed = self._settings.print_speed_grams_per_hour
+        speed_text = f"{speed:g}".replace(".", ",")
+        self.grams_hint.setText(
+            f"≈ {hours_text(estimated)} при {speed_text}{NBSP}г/ч"
+        )
+
     def _on_mode_changed(self, index: int) -> None:
         self.markup_field.setSuffix("%" if index == 0 else f"{NBSP}₽")
         self.markup_field.setPlaceholderText("0")
@@ -249,7 +353,11 @@ class CalcPage(QWidget):
         settings = self._settings
         grams = self.grams()
         hours = self.hours()
-        breakdown = calculate(grams, hours, settings)
+        quantity = self.quantity()
+        discount_value = self.discount()
+        self._update_grams_hint(grams)
+        self._update_quantity_hint(grams, hours)
+        breakdown = calculate(grams, hours, settings, quantity=quantity)
 
         price_per_gram = settings.plastic_price_per_gram()
         self.plastic_row.setValue(
@@ -264,12 +372,19 @@ class CalcPage(QWidget):
             f"{NBSP}· {money(settings.electricity_cost_per_hour())}/ч"
         )
         self.total_value.setText(money(breakdown.total_cost))
+        self.total_label.setText(
+            "Итого себестоимость"
+            if quantity <= 1
+            else f"Итого себестоимость за {quantity} шт"
+        )
 
         if breakdown.total_cost > 0:
-            self.cost_hint.setText(
-                f"≈ {money(breakdown.cost_per_gram)} за грамм"
-                f"  ·  {money(breakdown.cost_per_hour)} за {hours_text(hours)} печати"
-            )
+            cost_parts = []
+            if quantity > 1:
+                cost_parts.append(f"{money(breakdown.unit_cost)} за деталь")
+            cost_parts.append(f"≈ {money(breakdown.cost_per_gram)} за грамм")
+            cost_parts.append(f"{money(breakdown.cost_per_hour)} за {hours_text(hours)} печати")
+            self.cost_hint.setText("  ·  ".join(cost_parts))
         else:
             self.cost_hint.setText("Введите расход пластика, чтобы увидеть себестоимость.")
 
@@ -279,28 +394,61 @@ class CalcPage(QWidget):
             breakdown.total_cost,
             markup_value,
             MARKUP_PERCENT if is_percent else MARKUP_CURRENCY,
-            grams=grams,
+            grams=breakdown.plastic_grams,
+        )
+        discount = apply_discount(markup.final_price, discount_value)
+
+        self.price_block.label.setText(
+            "Цена для клиента"
+            if quantity <= 1
+            else f"Цена для клиента за {quantity} шт"
         )
 
         if breakdown.total_cost > 0:
+            unit_price = discount.final_price / quantity
             self.markup_row.setValue(money(markup.markup_amount))
             self.markup_percent_row.setValue(percent(markup.markup_percent))
-            self.margin_row.setValue(percent(markup.margin))
-            self.per_gram_row.setValue(price_per_gram_text(markup.price_per_gram))
+            self.margin_row.setValue(
+                percent(margin_percent(breakdown.total_cost, discount.final_price))
+            )
+            self.discount_row.setValue(
+                money(discount.discount_amount) if discount.discount_amount > 0 else "—"
+            )
+            self.unit_price_row.setValue(money(unit_price))
+            self.per_gram_row.setValue(
+                price_per_gram_text(
+                    discount.final_price / breakdown.plastic_grams
+                    if breakdown.plastic_grams > 0
+                    else 0.0
+                )
+            )
 
-            hint_parts = [f"себестоимость {money(breakdown.total_cost)}"]
+            hint_parts = []
+            if quantity > 1:
+                hint_parts.append(f"{quantity} шт · {money(unit_price)} за деталь")
+            hint_parts.append(f"себестоимость {money(breakdown.total_cost)}")
             if markup.markup_amount > 0:
                 hint_parts.append(f"наценка {money(markup.markup_amount)}")
+            if discount.discount_amount > 0:
+                hint_parts.append(
+                    f"скидка {percent(discount.discount_percent)}"
+                    f" (−{money(discount.discount_amount)})"
+                )
             hint_parts.append(f"{money(estimate_hourly_price(settings))} за час печати")
             self.price_block.setValue(
-                money(markup.final_price), "  ·  ".join(hint_parts)
+                money(discount.final_price), "  ·  ".join(hint_parts)
             )
         else:
             # Пустой ввод не должен выглядеть как настоящая цена «0,00 ₽».
-            self.markup_row.setValue("—")
-            self.markup_percent_row.setValue("—")
-            self.margin_row.setValue("—")
-            self.per_gram_row.setValue("—")
+            for tile in (
+                self.markup_row,
+                self.markup_percent_row,
+                self.margin_row,
+                self.discount_row,
+                self.unit_price_row,
+                self.per_gram_row,
+            ):
+                tile.setValue("—")
             self.price_block.setValue(
                 "—",
                 "Введите расход пластика, чтобы увидеть цену",
@@ -315,6 +463,8 @@ class CalcPage(QWidget):
         self.hours_field.clear()
         self.minutes_field.clear()
         self.markup_field.clear()
+        self.discount_field.clear()
+        self.quantity_field.setValue(1)
         self._loading = False
         self._recalculate()
 
@@ -325,7 +475,9 @@ class CalcPage(QWidget):
         self.grams_field.setValue(state.get("grams", 0.0))
         self.hours_field.setValue(state.get("hours", 0.0))
         self.minutes_field.setValue(state.get("minutes", 0.0))
+        self.quantity_field.setValue(state.get("quantity", 1) or 1)
         self.markup_field.setValue(state.get("markup_value", 0.0))
+        self.discount_field.setValue(state.get("discount", 0.0))
         mode = state.get("markup_mode", MARKUP_PERCENT)
         self.markup_mode.setCurrentIndex(1 if mode == MARKUP_CURRENCY else 0)
         self._loading = False
@@ -340,10 +492,12 @@ class CalcPage(QWidget):
                     "grams": self.grams(),
                     "hours": self.hours_field.value(),
                     "minutes": self.minutes_field.value(),
+                    "quantity": self.quantity(),
                     "markup_value": self.markup_field.value(),
                     "markup_mode": MARKUP_CURRENCY
                     if self.markup_mode.currentIndex() == 1
                     else MARKUP_PERCENT,
+                    "discount": self.discount(),
                 }
             }
         )

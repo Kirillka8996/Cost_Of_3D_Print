@@ -468,6 +468,16 @@ QPushButton:focus {
     text-decoration: underline;
 }
 
+#linkButton[danger="true"] {
+    color: $danger;
+}
+
+#linkButton[danger="true"]:hover,
+#linkButton[danger="true"]:focus {
+    color: $danger;
+    text-decoration: underline;
+}
+
 #statusLabel {
     color: $success;
     font-size: $font_small;

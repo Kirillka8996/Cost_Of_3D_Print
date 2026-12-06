@@ -18,6 +18,14 @@ class CostBreakdown:
     total_cost: float = 0.0
     plastic_grams: float = 0.0
     hours: float = 0.0
+    quantity: int = 1
+
+    @property
+    def unit_cost(self) -> float:
+        """Себестоимость одной детали из партии."""
+        if self.quantity <= 0:
+            return self.total_cost
+        return self.total_cost / self.quantity
 
     @property
     def cost_per_gram(self) -> float:
@@ -43,18 +51,35 @@ class MarkupResult:
     price_per_gram: float = 0.0
 
 
-def calculate(grams: float, hours: float, settings: Settings) -> CostBreakdown:
+@dataclass(frozen=True)
+class DiscountResult:
+    """Результат применения скидки к цене."""
+
+    discount_amount: float = 0.0
+    discount_percent: float = 0.0
+    final_price: float = 0.0
+
+
+def calculate(
+    grams: float,
+    hours: float,
+    settings: Settings,
+    quantity: int = 1,
+) -> CostBreakdown:
     """Считает себестоимость печати.
 
     Себестоимость складывается из пластика (по весу расхода), амортизации
     принтера (₽/час) и электричества (мощность в Вт × тариф ₽/кВт·ч × часы).
+    grams и hours задаются на одну деталь, quantity — сколько таких деталей
+    в заказе: расходы умножаются на количество.
     """
     grams = max(0.0, float(grams))
     hours = max(0.0, float(hours))
+    quantity = max(1, int(round(float(quantity))))
 
-    plastic_cost = grams * settings.plastic_price_per_gram()
-    amortization_cost = max(0.0, settings.printer_amortization_hour) * hours
-    electricity_cost = settings.electricity_cost_per_hour() * hours
+    plastic_cost = grams * settings.plastic_price_per_gram() * quantity
+    amortization_cost = max(0.0, settings.printer_amortization_hour) * hours * quantity
+    electricity_cost = settings.electricity_cost_per_hour() * hours * quantity
     total_cost = plastic_cost + amortization_cost + electricity_cost
 
     return CostBreakdown(
@@ -62,8 +87,9 @@ def calculate(grams: float, hours: float, settings: Settings) -> CostBreakdown:
         amortization_cost=amortization_cost,
         electricity_cost=electricity_cost,
         total_cost=total_cost,
-        plastic_grams=grams,
-        hours=hours,
+        plastic_grams=grams * quantity,
+        hours=hours * quantity,
+        quantity=quantity,
     )
 
 
@@ -99,6 +125,30 @@ def apply_markup(
         margin=margin,
         price_per_gram=price_per_gram,
     )
+
+
+def apply_discount(price: float, percent: float) -> DiscountResult:
+    """Снижает цену на скидку в процентах.
+
+    Скидка больше 100 % не применяется: цена не может уйти в минус.
+    """
+    price = max(0.0, float(price))
+    percent = max(0.0, min(100.0, float(percent)))
+    discount_amount = price * percent / 100.0
+
+    return DiscountResult(
+        discount_amount=discount_amount,
+        discount_percent=percent,
+        final_price=price - discount_amount,
+    )
+
+
+def margin_percent(cost: float, price: float) -> float:
+    """Рентабельность: доля прибыли в цене для клиента, в процентах."""
+    price = max(0.0, float(price))
+    if price <= 0:
+        return 0.0
+    return (price - max(0.0, float(cost))) / price * 100.0
 
 
 _TOKEN_PATTERN = re.compile(r"\s*(\d+(?:\.\d+)?|[+\-*/xX()%])")
@@ -230,3 +280,15 @@ def estimate_hourly_price(settings: Settings, hours: float = 1.0) -> float:
     speed = max(0.0, settings.print_speed_grams_per_hour)
     plastic_per_hour = speed * settings.plastic_price_per_gram()
     return plastic_per_hour + settings.hourly_overhead() * max(0.0, hours)
+
+
+def estimate_print_hours(grams: float, settings: Settings) -> float | None:
+    """Оценка времени печати по весу и средней скорости расхода пластика.
+
+    Возвращает ``None``, если данных недостаточно: вес или скорость не заданы.
+    """
+    grams = max(0.0, grams)
+    speed = max(0.0, settings.print_speed_grams_per_hour)
+    if grams <= 0 or speed <= 0:
+        return None
+    return grams / speed

@@ -4,7 +4,15 @@ from __future__ import annotations
 
 from typing import Sequence
 
-from PySide6.QtCore import QEasingCurve, QEvent, QSize, Qt, QVariantAnimation, Signal
+from PySide6.QtCore import (
+    QEasingCurve,
+    QEvent,
+    QSize,
+    Qt,
+    QTimer,
+    QVariantAnimation,
+    Signal,
+)
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -12,6 +20,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QPushButton,
     QSizePolicy,
     QToolButton,
     QVBoxLayout,
@@ -181,6 +190,9 @@ class AmountField(QFrame):
             self.setMaximumWidth(scaled(self._max_width))
         else:
             self.setMaximumWidth(16777215)
+        # Поле не должно сжиматься по высоте в тесном окне: иначе текст
+        # обрезается, когда карточка упирается в край прокручиваемой области.
+        self.setMinimumHeight(self.sizeHint().height())
 
     def _on_text_changed(self, text: str) -> None:
         value = parse_number(text)
@@ -595,6 +607,7 @@ class PriceBlock(QFrame):
 
         self.hint = QLabel("")
         self.hint.setObjectName("priceHint")
+        self.hint.setWordWrap(True)
         self._layout.addWidget(self.hint)
 
     def setValue(self, value: str, hint: str = "", empty: bool = False) -> None:  # noqa: N802
@@ -635,10 +648,76 @@ class ButtonRow(QWidget):
         self.box.setSpacing(scaled(10))
 
 
+class ConfirmButton(QPushButton):
+    """Кнопка с двухшаговым подтверждением опасного действия.
+
+    Первый клик переводит кнопку в «заряженное» состояние и меняет текст
+    на предупреждающий. Второй клик в течение ``timeout_ms`` испускает
+    сигнал ``confirmed``. Если время вышло, кнопка потеряла фокус или
+    пользователь кликнул мимо, состояние сбрасывается.
+    """
+
+    confirmed = Signal()
+
+    def __init__(
+        self,
+        text: str,
+        confirm_text: str = "Точно?",
+        timeout_ms: int = 4000,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(text, parent)
+        self._text = text
+        self._confirm_text = confirm_text
+        self._armed = False
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.setInterval(timeout_ms)
+        self._timer.timeout.connect(self.reset)
+        self.clicked.connect(self._on_clicked)
+
+    def isArmed(self) -> bool:  # noqa: N802 - совместимость с Qt
+        """Возвращает True, если кнопка ждёт подтверждения."""
+        return self._armed
+
+    def reset(self) -> None:
+        """Снимает «заряженное» состояние и возвращает исходный текст."""
+        self._timer.stop()
+        if not self._armed:
+            return
+        self._armed = False
+        self.setText(self._text)
+        self._set_danger(False)
+
+    def _on_clicked(self) -> None:
+        if not self._armed:
+            self._armed = True
+            self.setText(self._confirm_text)
+            self._set_danger(True)
+            self._timer.start()
+            return
+        self.reset()
+        self.confirmed.emit()
+
+    def _set_danger(self, value: bool) -> None:
+        if self.property("danger") == value:
+            return
+        self.setProperty("danger", value)
+        style = self.style()
+        style.unpolish(self)
+        style.polish(self)
+        self.update()
+
+    def focusOutEvent(self, event) -> None:  # noqa: N802 - совместимость с Qt
+        self.reset()
+        super().focusOutEvent(event)
+
+
 __all__ = (
     "AmountField",
     "ButtonRow",
     "Card",
+    "ConfirmButton",
     "Divider",
     "FieldRow",
     "label_block",

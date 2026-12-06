@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
 from ..calculator import evaluate_expression
 from ..db import SettingsStore
 from ..responsive import ContentColumn, ResponsiveGrid
-from ..widgets import Card, scaled
+from ..widgets import Card, ConfirmButton, scaled
 
 STATE_KEY = "calculator"
 HISTORY_LIMIT = 50
@@ -183,10 +183,10 @@ class CalculatorPage(QWidget):
         return card
 
     def _build_history_card(self) -> Card:
-        self.clear_history_button = QPushButton("Очистить")
+        self.clear_history_button = ConfirmButton("Очистить")
         self.clear_history_button.setObjectName("linkButton")
         self.clear_history_button.setCursor(Qt.PointingHandCursor)
-        self.clear_history_button.clicked.connect(self._clear_history)
+        self.clear_history_button.confirmed.connect(self._clear_history)
 
         card = Card(
             "История",
@@ -516,6 +516,7 @@ class CalculatorPage(QWidget):
             return
         self._history_entries.insert(0, entry)
         del self._history_entries[HISTORY_LIMIT:]
+        self.clear_history_button.reset()
         self._rebuild_history()
         self._save_history()
 
@@ -542,6 +543,8 @@ class CalculatorPage(QWidget):
             self.history_list.addItem(item)
 
         has_entries = bool(self._history_entries)
+        if not has_entries:
+            self.clear_history_button.reset()
         self.clear_history_button.setEnabled(has_entries)
         if not has_entries:
             # Заполнитель занимает место в списке, поэтому карточка
