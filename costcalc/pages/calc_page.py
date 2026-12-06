@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from dataclasses import replace
+from datetime import datetime
+from pathlib import Path
+
+from PySide6.QtCore import QStandardPaths, Qt, QTimer
 from PySide6.QtWidgets import (
+    QFileDialog,
     QFrame,
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QPushButton,
     QScrollArea,
     QVBoxLayout,
     QWidget,
@@ -22,11 +28,14 @@ from ..calculator import (
     margin_percent,
 )
 from ..db import SettingsStore
+from ..export import CalcReport, suggested_filename, write_report
 from ..format import NBSP, grams_text, hours_text, money, percent, price_per_gram_text
 from ..models import MARKUP_CURRENCY, MARKUP_PERCENT, Settings
 from ..responsive import ContentColumn, ResponsiveGrid
+from ..theme import current_palette
 from ..widgets import (
     AmountField,
+    ButtonRow,
     Card,
     ConfirmButton,
     MetricTile,
@@ -49,6 +58,12 @@ class CalcPage(QWidget):
         self._store = store
         self._settings = settings
         self._loading = False
+        self._last_report: CalcReport | None = None
+        self._export_dir = self._default_export_dir()
+        self._status_timer = QTimer(self)
+        self._status_timer.setSingleShot(True)
+        self._status_timer.setInterval(2500)
+        self._status_timer.timeout.connect(self._clear_export_status)
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -90,6 +105,9 @@ class CalcPage(QWidget):
         self.grid.add_card(self._build_price_card(), column=1)
         self.grid.add_card(self._build_cost_card(), column=0)
         column.add(self.grid)
+
+        self.export_row = self._build_export_row()
+        column.add(self.export_row)
 
         self._load_state()
         self._activate_layouts()
@@ -253,6 +271,27 @@ class CalcPage(QWidget):
         self._metrics_grid.addWidget(self.per_gram_row, 2, 1)
         card.add_layout(self._metrics_grid)
         return card
+
+    def _build_export_row(self) -> ButtonRow:
+        row = ButtonRow()
+
+        self.export_status = QLabel("")
+        self.export_status.setObjectName("statusLabel")
+        self.export_status.setWordWrap(True)
+        row.add(self.export_status)
+        row.add_stretch()
+
+        self.export_button = QPushButton("Сохранить в файл")
+        self.export_button.setObjectName("primaryButton")
+        self.export_button.setCursor(Qt.PointingHandCursor)
+        self.export_button.setToolTip(
+            "Полный расчёт детали в PDF или CSV. Сочетание клавиш: Ctrl+E"
+        )
+        self.export_button.setShortcut("Ctrl+E")
+        self.export_button.setEnabled(False)
+        self.export_button.clicked.connect(self._export_report)
+        row.add(self.export_button)
+        return row
 
     # -- адаптация под ширину окна ---------------------------------------
     def _sync_column_width(self) -> None:
@@ -455,6 +494,17 @@ class CalcPage(QWidget):
                 empty=True,
             )
 
+        self._last_report = CalcReport(
+            grams=grams,
+            hours=hours,
+            quantity=quantity,
+            markup_value=markup_value,
+            markup_mode=MARKUP_PERCENT if is_percent else MARKUP_CURRENCY,
+            discount_percent=discount_value,
+            settings=settings,
+        )
+        self.export_button.setEnabled(self._last_report.has_data)
+
         self._save_state()
 
     def _reset_inputs(self) -> None:
@@ -468,10 +518,92 @@ class CalcPage(QWidget):
         self._loading = False
         self._recalculate()
 
+    # -- экспорт расчёта -------------------------------------------------
+    @staticmethod
+    def _default_export_dir() -> Path:
+        """Папка «Документы», если она есть, иначе домашняя."""
+        location = QStandardPaths.writableLocation(
+            QStandardPaths.DocumentsLocation
+        )
+        candidate = Path(location) if location else Path.home()
+        return candidate if candidate.is_dir() else Path.home()
+
+    @staticmethod
+    def _with_suffix(path: Path, selected_filter: str) -> Path:
+        """Дописывает расширение, если пользователь его не ввёл."""
+        if path.suffix.lower() in (".pdf", ".csv"):
+            return path
+        suffix = ".csv" if "CSV" in selected_filter.upper() else ".pdf"
+        return path.with_name(path.name + suffix)
+
+    def _export_report(self) -> None:
+        report = self._report_for_export()
+        if report is None:
+            self._show_export_status("Сначала укажите расход пластика", error=True)
+            return
+
+        default_path = Path(self._export_dir) / suggested_filename(report)
+        path, selected_filter = QFileDialog.getSaveFileName(
+            self,
+            "Сохранить расчёт детали",
+            str(default_path),
+            "PDF-отчёт (*.pdf);;Таблица CSV (*.csv)",
+            "PDF-отчёт (*.pdf)",
+        )
+        if not path:
+            return
+        self.save_report(self._with_suffix(Path(path), selected_filter))
+
+    def _report_for_export(self) -> CalcReport | None:
+        """Актуальный снимок расчёта с датой на момент сохранения."""
+        report = self._last_report
+        if report is None or not report.has_data:
+            return None
+        return replace(report, created=datetime.now())
+
+    def save_report(self, path: str | Path) -> Path | None:
+        """Сохраняет текущий расчёт в файл и показывает статус."""
+        report = self._report_for_export()
+        if report is None:
+            self._show_export_status("Сначала укажите расход пластика", error=True)
+            return None
+
+        target = Path(path)
+        try:
+            write_report(target, report)
+        except (OSError, ValueError) as error:
+            self._show_export_status(f"Не удалось сохранить файл: {error}", error=True)
+            return None
+
+        self._export_dir = target.parent
+        self._save_state()
+        self._show_export_status(f"Сохранено: {target.name}")
+        self.export_status.setToolTip(str(target))
+        return target
+
+    def _show_export_status(self, text: str, error: bool = False) -> None:
+        self._status_timer.stop()
+        palette = current_palette()
+        color = palette["danger"] if error else palette["success"]
+        self.export_status.setStyleSheet(f"color: {color};")
+        self.export_status.setText(text)
+        self.export_status.setToolTip("")
+        self._status_timer.start()
+
+    def _clear_export_status(self) -> None:
+        self.export_status.setStyleSheet("")
+        self.export_status.clear()
+        self.export_status.setToolTip("")
+
     # -- сохранение состояния -------------------------------------------
     def _load_state(self) -> None:
         state = self._store.load_state().get(STATE_KEY, {})
         self._loading = True
+        export_dir = state.get("export_dir")
+        if isinstance(export_dir, str) and export_dir.strip():
+            candidate = Path(export_dir)
+            if candidate.is_dir():
+                self._export_dir = candidate
         self.grams_field.setValue(state.get("grams", 0.0))
         self.hours_field.setValue(state.get("hours", 0.0))
         self.minutes_field.setValue(state.get("minutes", 0.0))
@@ -498,6 +630,7 @@ class CalcPage(QWidget):
                     if self.markup_mode.currentIndex() == 1
                     else MARKUP_PERCENT,
                     "discount": self.discount(),
+                    "export_dir": str(self._export_dir),
                 }
             }
         )

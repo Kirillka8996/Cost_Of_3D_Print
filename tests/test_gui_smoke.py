@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -673,6 +674,101 @@ class GuiSmokeTests(unittest.TestCase):
         for name in ("calc", "settings"):
             nav = nav_icon(name, "#ffffff")
             self.assertFalse(nav.pixmap(20, 20).isNull())
+
+    def test_export_button_state_follows_input(self):
+        page = self.window.calc_page
+        page.grams_field.clear()
+        self.app.processEvents()
+        self.assertFalse(page.export_button.isEnabled())
+
+        page.grams_field.setValue(120)
+        self.app.processEvents()
+        self.assertTrue(page.export_button.isEnabled())
+
+    def test_export_saves_csv_and_remembers_directory(self):
+        page = self.window.calc_page
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "отчёт.csv"
+            result = page.save_report(target)
+
+            self.assertEqual(result, target)
+            self.assertTrue(target.exists())
+            self.assertEqual(target.read_bytes()[:3], b"\xef\xbb\xbf")
+            text = target.read_text(encoding="utf-8-sig")
+
+            state = self.store.load_state()["calc"]
+            self.assertEqual(Path(state["export_dir"]), Path(tmp))
+
+        self.assertIn("Итого себестоимость", text)
+        self.assertIn("483,75", text)
+        self.assertIn("Сохранено", page.export_status.text())
+        self.assertEqual(page.export_status.toolTip(), str(target))
+
+    def test_export_saves_pdf(self):
+        page = self.window.calc_page
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "отчёт.pdf"
+            self.assertEqual(page.save_report(target), target)
+            data = target.read_bytes()
+
+        self.assertTrue(data.startswith(b"%PDF"))
+        self.assertGreater(len(data), 1000)
+        self.assertIn("Сохранено", page.export_status.text())
+
+    def test_export_refuses_empty_report(self):
+        page = self.window.calc_page
+        page.grams_field.clear()
+        self.app.processEvents()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "отчёт.pdf"
+            self.assertIsNone(page.save_report(target))
+            self.assertFalse(target.exists())
+
+        self.assertIn("расход пластика", page.export_status.text())
+
+    def test_export_appends_suffix_by_filter(self):
+        page = self.window.calc_page
+        self.assertEqual(
+            page._with_suffix(Path("отчёт"), "Таблица CSV (*.csv)"),
+            Path("отчёт.csv"),
+        )
+        self.assertEqual(
+            page._with_suffix(Path("отчёт"), "PDF-отчёт (*.pdf)"),
+            Path("отчёт.pdf"),
+        )
+        # явное расширение пользователя важнее выбранного фильтра
+        self.assertEqual(
+            page._with_suffix(Path("отчёт.CSV"), "PDF-отчёт (*.pdf)"),
+            Path("отчёт.CSV"),
+        )
+        # точки в имени файла не считаются расширением
+        self.assertEqual(
+            page._with_suffix(Path("отчёт 06.12"), "Таблица CSV (*.csv)"),
+            Path("отчёт 06.12.csv"),
+        )
+
+    def test_export_button_saves_with_selected_filter(self):
+        page = self.window.calc_page
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "отчёт"
+            with patch(
+                "costcalc.pages.calc_page.QFileDialog.getSaveFileName",
+                return_value=(str(target), "Таблица CSV (*.csv)"),
+            ):
+                page.export_button.click()
+                self.app.processEvents()
+
+            saved = target.with_suffix(".csv")
+            self.assertTrue(saved.exists(), "расширение не дописано по фильтру")
+
+    def test_export_reports_unwritable_path(self):
+        page = self.window.calc_page
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "нет-папки" / "отчёт.pdf"
+            self.assertIsNone(page.save_report(target))
+
+        self.assertIn("Не удалось сохранить", page.export_status.text())
 
     def test_screenshots(self):
         SHOT_DIR.mkdir(parents=True, exist_ok=True)
