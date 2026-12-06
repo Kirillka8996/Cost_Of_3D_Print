@@ -1,16 +1,20 @@
 # AGENTS.md
 
 Настольное приложение PySide6 для расчёта себестоимости и цены 3D-печатных деталей.
-Приложение запускается прямо из исходников — нет ни сборки, ни пакетов, ни зависимостей
-кроме `PySide6` (`requirements.txt`).
+Приложение запускается прямо из исходников; сборка через PyInstaller опциональна
+(`requirements-dev.txt`), а обычная работа требует только `PySide6` (`requirements.txt`).
 
 ## Команды
 
 ```bash
 python3 main.py                                        # запуск (main.py сам добавляет корень в sys.path)
-python3 -m unittest discover -s tests                  # все 76 тестов, ~7 с, headless
-python3 -m unittest tests.test_calculator              # один модуль: 26 / 10 / 31 / 9 тестов
+python3 -m unittest discover -s tests                  # все 118 тестов, ~14 с, headless
+python3 -m unittest tests.test_calculator              # один модуль: по файлам 35/10/45/9/4/15
+python3 -m unittest tests.test_export                  # экспорт: CSV и PDF
 python3 -m unittest tests.test_db.SomeTests.test_name  # один тест
+python3 tools/build.py                                 # onedir-сборка (PyInstaller)
+python3 tools/build.py --onefile                       # один исполняемый файл
+python3 tools/build.py --appimage                      # AppImage (нужен appimagetool)
 ```
 
 - `tests/test_gui_smoke.py` сам выставляет `QT_QPA_PLATFORM=offscreen` при импорте, поэтому
@@ -25,6 +29,10 @@ python3 -m unittest tests.test_db.SomeTests.test_name  # один тест
   `setup.cfg`, `.github/`, pre-commit). Единственный автоматический барьер — `unittest`.
 - Линтер-маркеры `# noqa: N802 - совместимость с Qt` есть в коде (Qt-методы с большой буквы),
   но самого ruff/flake8 не установлено — не рассчитывайте на них.
+- Сборка в тестах не запускается: `tests/test_packaging.py` проверяет спецификацию,
+  `tools/build.py --help` и структуру `AppDir`. PyInstaller ставится из
+  `requirements-dev.txt`; AppImage требует `appimagetool`, а `.exe` собирается только
+  на Windows (кросс-компиляции нет).
 
 ## Язык
 
@@ -59,6 +67,11 @@ python3 -m unittest tests.test_db.SomeTests.test_name  # один тест
   (`calculator_page.STATE_KEY`).
 - Автосохранение настроек — `QTimer` на 400 мс (`SAVE_DELAY_MS` в `pages/settings_page.py`),
   плюс кнопки «Сохранить сейчас» и «Сбросить».
+- Экспорт расчёта — `costcalc/export.py`: `CalcReport` хранит снимок ввода и настроек,
+  а формулы берёт из `calculator.py`, поэтому PDF и CSV совпадают с экраном. CSV пишется
+  с `;`, десятичной запятой и `utf-8-sig`; PDF рисуется через `QPdfWriter` (Qt
+  импортируется внутри `write_pdf`, чтобы отчёт тестировался без графики). Папка последнего
+  сохранения лежит в `state["calc"]["export_dir"]`.
 
 ## Иконка и Linux-интеграция связаны между собой
 
@@ -83,7 +96,7 @@ python3 -m unittest tests.test_db.SomeTests.test_name  # один тест
 ## Перед сдачей
 
 ```bash
-python3 -m unittest discover -s tests     # ожидается «Ran 76 tests … OK»
+python3 -m unittest discover -s tests     # ожидается «Ran 118 tests … OK»
 QT_QPA_PLATFORM=offscreen COSTOFPRINT_DB_PATH=/tmp/final.db timeout 5 python3 main.py
 ```
 
