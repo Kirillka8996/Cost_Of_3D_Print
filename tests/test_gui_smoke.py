@@ -18,7 +18,7 @@ from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QLabel, QWidget  # noqa: E402
 
 from costcalc.db import SettingsStore  # noqa: E402
-from costcalc.format import money  # noqa: E402
+from costcalc.format import money, percent  # noqa: E402
 from costcalc.main_window import (  # noqa: E402
     MIN_WINDOW_WIDTH,
     THEME_ANIMATION_MS,
@@ -198,17 +198,28 @@ class GuiSmokeTests(unittest.TestCase):
         self.app.processEvents()
 
         # одна партия: 483,75 ₽ себестоимость, 628,875 ₽ цена
-        self.assertEqual(page.total_value.text(), money(483.75))
-        self.assertIn("за партию", page.total_label.text())
-        self.assertIn("за партию", page.price_block.label.text())
-        self.assertEqual(page.price_block.value.text(), money(628.88))
-        self.assertEqual(page.revenue_row.label.text(), "Выручка за все партии")
-        self.assertEqual(page.profit_row.label.text(), "Заработок за все партии")
+        self.assertEqual(page.total_value.text(), money(1451.25))
+        self.assertEqual(page.total_label.text(), "Итого себестоимость за все партии")
+        self.assertEqual(page.price_block.label.text(), "Цена для клиента за все партии")
+        self.assertEqual(page.price_block.value.text(), money(1886.63))
+        self.assertEqual(page.plastic_row.value.text(), money(540.0) + "\u00a0· " + money(1.5) + "/г")
+        self.assertEqual(page.printer_row.value.text(), money(900.0) + "\u00a0· " + money(120.0, 0) + "/ч")
+        self.assertEqual(page.power_row.value.text(), money(11.25) + "\u00a0· " + money(1.5) + "/ч")
+        self.assertEqual(page.markup_row.label.text(), "Наценка")
+        self.assertEqual(page.markup_row.value.text(), money(435.38))
+        self.assertEqual(page.markup_percent_row.value.text(), percent(30.0))
+        self.assertEqual(page.discount_row.label.text(), "Сумма скидки")
+        self.assertEqual(page.discount_row.value.text(), "—")
+        self.assertEqual(page.revenue_row.label.text(), "Выручка")
+        self.assertEqual(page.profit_row.label.text(), "Заработок")
         self.assertEqual(page.revenue_row.value.text(), money(1886.63))
         self.assertEqual(page.profit_row.value.text(), money(435.38))
+        self.assertEqual(page.unit_price_row.value.text(), money(628.88))
         self.assertIn("3 шт", page.quantity_hint.text())
         self.assertIn("360", page.quantity_hint.text())
-        self.assertIn("1\u00a0451,25", page.cost_hint.text())
+        self.assertNotIn("1\u00a0451,25", page.cost_hint.text())
+        self.assertIn(money(1451.25), page.price_block.hint.text())
+        self.assertIn(money(435.38), page.price_block.hint.text())
 
     def test_batches_multiply_delivery_and_other_costs(self):
         page = self.window.calc_page
@@ -218,13 +229,36 @@ class GuiSmokeTests(unittest.TestCase):
         self.app.processEvents()
 
         # партия: 483,75 + 400 = 883,75 ₽; все партии: 2651,25 ₽
-        self.assertEqual(page.total_value.text(), money(883.75))
-        self.assertEqual(page.delivery_row.value.text(), money(300.0))
-        self.assertEqual(page.other_row.value.text(), money(100.0))
-        self.assertIn("2\u00a0651,25", page.cost_hint.text())
+        self.assertEqual(page.total_value.text(), money(2651.25))
+        self.assertEqual(page.delivery_row.value.text(), money(900.0))
+        self.assertEqual(page.other_row.value.text(), money(300.0))
+        self.assertEqual(page.markup_row.value.text(), money(795.38))
+        self.assertEqual(page.price_block.label.text(), "Цена для клиента за все партии")
+        self.assertEqual(page.price_block.value.text(), money(3446.63))
+        self.assertIn(money(2651.25), page.price_block.hint.text())
+        self.assertNotIn("2\u00a0651,25", page.cost_hint.text())
         # цена партии: 883,75 × 1,3 = 1148,875 ₽; выручка: × 3 = 3446,625 ₽
         self.assertEqual(page.revenue_row.value.text(), money(3446.63))
         self.assertEqual(page.profit_row.value.text(), money(795.38))
+
+    def test_batches_multiply_currency_markup_and_discount(self):
+        page = self.window.calc_page
+        page.batches_field.setValue(2)
+        page.markup_mode.setCurrentIndex(1)
+        page.markup_field.setValue(100)
+        page.discount_mode.setCurrentIndex(1)
+        page.discount_field.setValue(100)
+        self.app.processEvents()
+
+        # на партию: 483,75 + 100 − 100 = 483,75 ₽; за две партии — 967,50 ₽
+        self.assertEqual(page.markup_row.value.text(), money(200.0))
+        self.assertEqual(page.discount_row.value.text(), money(200.0))
+        self.assertEqual(page.total_value.text(), money(967.5))
+        self.assertEqual(page.price_block.value.text(), money(967.5))
+        self.assertEqual(page.revenue_row.value.text(), money(967.5))
+        self.assertEqual(page.profit_row.value.text(), money(0.0))
+        self.assertEqual(page.unit_price_row.value.text(), money(483.75))
+        self.assertIn(money(200.0), page.price_block.hint.text())
 
     def test_reset_clears_delivery_other_and_discount(self):
         page = self.window.calc_page
@@ -295,9 +329,13 @@ class GuiSmokeTests(unittest.TestCase):
             self.assertEqual(loaded.discount_mode.currentIndex(), 1)
             self.assertEqual(loaded.discount_field.suffix(), "\u00a0₽")
             self.assertEqual(loaded.discount_field.value(), 150.0)
-            self.assertEqual(loaded.total_value.text(), money(883.75))
-            self.assertEqual(loaded.revenue_row.label.text(), "Выручка за все партии")
+            self.assertEqual(loaded.total_value.text(), money(1767.5))
+            self.assertEqual(loaded.markup_row.value.text(), money(530.25))
+            self.assertEqual(loaded.discount_row.value.text(), money(300.0))
+            self.assertEqual(loaded.price_block.value.text(), money(1997.75))
+            self.assertEqual(loaded.revenue_row.label.text(), "Выручка")
             self.assertEqual(loaded.revenue_row.value.text(), money(1997.75))
+            self.assertEqual(loaded.profit_row.value.text(), money(230.25))
         finally:
             loaded.deleteLater()
             source.deleteLater()

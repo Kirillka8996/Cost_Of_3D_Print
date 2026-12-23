@@ -10,7 +10,12 @@ from .models import MARKUP_CURRENCY, MARKUP_PERCENT, Settings
 
 @dataclass(frozen=True)
 class CostBreakdown:
-    """Детализация себестоимости печати."""
+    """Детализация себестоимости печати.
+
+    Поля plastic_cost, amortization_cost, electricity_cost, delivery_cost,
+    other_costs и total_cost относятся к одной партии; свойства total_*
+    пересчитывают суммы на все партии.
+    """
 
     plastic_cost: float = 0.0
     amortization_cost: float = 0.0
@@ -27,6 +32,31 @@ class CostBreakdown:
     def total_quantity(self) -> int:
         """Сколько всего деталей во всех партиях."""
         return self.quantity * self.batches
+
+    @property
+    def total_plastic_cost(self) -> float:
+        """Стоимость пластика на все партии."""
+        return self.plastic_cost * self.batches
+
+    @property
+    def total_amortization_cost(self) -> float:
+        """Амортизация принтера на все партии."""
+        return self.amortization_cost * self.batches
+
+    @property
+    def total_electricity_cost(self) -> float:
+        """Стоимость электричества на все партии."""
+        return self.electricity_cost * self.batches
+
+    @property
+    def total_delivery_cost(self) -> float:
+        """Стоимость доставки на все партии."""
+        return self.delivery_cost * self.batches
+
+    @property
+    def total_other_costs(self) -> float:
+        """Прочие расходы на все партии."""
+        return self.other_costs * self.batches
 
     @property
     def total_batches_cost(self) -> float:

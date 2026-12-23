@@ -145,11 +145,18 @@ class CalculateTests(unittest.TestCase):
         self.assertEqual(result.batches, 3)
         # одна партия: 360 пластик + 600 амортизация + 7,5 электричество + 400 расходы
         self.assertAlmostEqual(result.total_cost, 1367.5)
+        self.assertAlmostEqual(result.total_plastic_cost, 1080.0)
+        self.assertAlmostEqual(result.total_amortization_cost, 1800.0)
+        self.assertAlmostEqual(result.total_electricity_cost, 22.5)
+        self.assertAlmostEqual(result.total_delivery_cost, 900.0)
+        self.assertAlmostEqual(result.total_other_costs, 300.0)
         self.assertAlmostEqual(result.total_batches_cost, 4102.5)
         self.assertEqual(result.total_quantity, 6)
         self.assertAlmostEqual(result.total_plastic_grams, 720.0)
         self.assertAlmostEqual(result.total_hours, 15.0)
         self.assertAlmostEqual(result.unit_cost, 683.75)
+        self.assertAlmostEqual(result.cost_per_gram, 1367.5 / 240.0)
+        self.assertAlmostEqual(result.cost_per_hour, 1367.5 / 5.0)
 
     def test_batches_are_at_least_one(self):
         self.assertEqual(calculate(10.0, 1.0, self.settings, batches=0).batches, 1)

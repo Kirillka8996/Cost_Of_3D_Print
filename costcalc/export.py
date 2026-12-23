@@ -40,7 +40,6 @@ SECTION_PRICE = "Цена для клиента"
 
 TOTAL_LABELS = (
     "Итого себестоимость",
-    "Себестоимость всех партий",
     "Итоговая цена",
     "Выручка",
     "Заработок",
@@ -144,6 +143,16 @@ class CalcReport:
     @property
     def unit_price(self) -> float:
         return self.discount.final_price / self.quantity
+
+    @property
+    def total_markup(self) -> float:
+        """Наценка в рублях за все партии."""
+        return self.markup.markup_amount * self.batches
+
+    @property
+    def total_discount(self) -> float:
+        """Скидка в рублях за все партии."""
+        return self.discount.discount_amount * self.batches
 
     @property
     def total_revenue(self) -> float:
@@ -277,23 +286,19 @@ def report_sections(report: CalcReport) -> tuple[ReportSection, ...]:
     )
 
     cost_total_label = (
-        "Итого себестоимость за партию"
+        "Итого себестоимость за все партии"
         if report.batches > 1
         else "Итого себестоимость"
     )
     cost_rows = [
-        money_row("Пластик", breakdown.plastic_cost),
-        money_row("Амортизация принтера", breakdown.amortization_cost),
-        money_row("Электричество", breakdown.electricity_cost),
-        money_row("Доставка", breakdown.delivery_cost),
-        money_row("Прочие расходы", breakdown.other_costs),
-        money_row(cost_total_label, breakdown.total_cost),
+        money_row("Пластик", breakdown.total_plastic_cost),
+        money_row("Амортизация принтера", breakdown.total_amortization_cost),
+        money_row("Электричество", breakdown.total_electricity_cost),
+        money_row("Доставка", breakdown.total_delivery_cost),
+        money_row("Прочие расходы", breakdown.total_other_costs),
+        money_row(cost_total_label, breakdown.total_batches_cost),
     ]
-    if report.batches > 1:
-        cost_rows.append(
-            money_row("Себестоимость всех партий", breakdown.total_batches_cost)
-        )
-    if report.quantity > 1:
+    if breakdown.total_quantity > 1:
         cost_rows.append(money_row("Себестоимость детали", breakdown.unit_cost))
     cost_rows.append(per_unit_row("Себестоимость грамма", breakdown.cost_per_gram, "г"))
     cost_rows.append(per_unit_row("Себестоимость часа печати", breakdown.cost_per_hour, "ч"))
@@ -307,21 +312,18 @@ def report_sections(report: CalcReport) -> tuple[ReportSection, ...]:
     else:
         discount_row = money_row("Скидка", report.discount_value)
 
-    if report.batches > 1:
-        total_label = (
-            "Итоговая цена за партию"
-            if report.quantity <= 1
-            else f"Итоговая цена за партию ({report.quantity}{NBSP}шт)"
-        )
-    else:
-        total_label = (
+    total_label = (
+        "Итоговая цена за все партии"
+        if report.batches > 1
+        else (
             "Итоговая цена"
             if report.quantity <= 1
             else f"Итоговая цена за {report.quantity}{NBSP}шт"
         )
+    )
     price_per_gram_value = (
-        discount.final_price / breakdown.plastic_grams
-        if breakdown.plastic_grams > 0
+        report.total_revenue / breakdown.total_plastic_grams
+        if breakdown.total_plastic_grams > 0
         else 0.0
     )
     price_rows = [
@@ -330,7 +332,7 @@ def report_sections(report: CalcReport) -> tuple[ReportSection, ...]:
             "в процентах" if report.markup_mode == MARKUP_PERCENT else "в рублях",
         ),
         markup_row,
-        money_row("Наценка в рублях", markup.markup_amount),
+        money_row("Наценка в рублях", report.total_markup),
         percent_row("Наценка, %", markup.markup_percent),
         text_row(
             "Режим скидки",
@@ -338,8 +340,8 @@ def report_sections(report: CalcReport) -> tuple[ReportSection, ...]:
         ),
         discount_row,
         percent_row("Скидка, %", discount.discount_percent),
-        money_row("Сумма скидки", discount.discount_amount),
-        money_row(total_label, discount.final_price),
+        money_row("Сумма скидки", report.total_discount),
+        money_row(total_label, report.total_revenue),
         money_row("Выручка", report.total_revenue),
         money_row("Заработок", report.profit),
         money_row("Цена за деталь", report.unit_price),

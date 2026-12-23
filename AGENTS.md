@@ -8,8 +8,8 @@
 
 ```bash
 python3 main.py                                        # запуск (main.py сам добавляет корень в sys.path)
-python3 -m unittest discover -s tests                  # все 142 теста, ~14 с, headless
-python3 -m unittest tests.test_calculator              # один модуль: 43/10/23/53/9/4 (calc/db/export/gui/installer/packaging)
+python3 -m unittest discover -s tests                  # все 144 теста, ~14 с, headless
+python3 -m unittest tests.test_calculator              # один модуль: 43/10/24/54/9/4 (calc/db/export/gui/installer/packaging)
 python3 -m unittest tests.test_export                  # экспорт: CSV и PDF
 python3 -m unittest tests.test_db.SomeTests.test_name  # один тест
 python3 tools/build.py                                 # onedir-сборка (PyInstaller)
@@ -75,6 +75,11 @@ python3 tools/build.py --appimage                      # AppImage (нужен ap
   с `;`, десятичной запятой и `utf-8-sig`; PDF рисуется через `QPdfWriter` (Qt
   импортируется внутри `write_pdf`, чтобы отчёт тестировался без графики). Папка последнего
   сохранения лежит в `state["calc"]["export_dir"]`.
+- `CostBreakdown` хранит суммы одной партии, а свойства `total_*` — итоги за все партии
+  (себестоимость по статьям, `total_batches_cost`, `total_quantity`, граммы, часы).
+  В интерфейсе и отчёте все рубли показываются умноженными на `batches`; проценты,
+  удельные значения (`unit_cost`, `cost_per_gram`, `cost_per_hour`, `unit_price`)
+  и `CalcReport.margin` остаются на одну деталь/единицу.
 
 ## Иконка и Linux-интеграция связаны между собой
 
@@ -99,7 +104,7 @@ python3 tools/build.py --appimage                      # AppImage (нужен ap
 ## Перед сдачей
 
 ```bash
-python3 -m unittest discover -s tests     # ожидается «Ran 142 tests … OK»
+python3 -m unittest discover -s tests     # ожидается «Ran 144 tests …» (на Windows 4 известных падения)
 QT_QPA_PLATFORM=offscreen COSTOFPRINT_DB_PATH=/tmp/final.db timeout 5 python3 main.py
 ```
 

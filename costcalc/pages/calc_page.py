@@ -503,23 +503,21 @@ class CalcPage(QWidget):
 
         price_per_gram = settings.plastic_price_per_gram()
         self.plastic_row.setValue(
-            f"{money(breakdown.plastic_cost)}{NBSP}· {money(price_per_gram)}/г"
+            f"{money(breakdown.total_plastic_cost)}{NBSP}· {money(price_per_gram)}/г"
         )
         self.printer_row.setValue(
-            f"{money(breakdown.amortization_cost)}"
+            f"{money(breakdown.total_amortization_cost)}"
             f"{NBSP}· {money(settings.printer_amortization_hour, 0)}/ч"
         )
         self.power_row.setValue(
-            f"{money(breakdown.electricity_cost)}"
+            f"{money(breakdown.total_electricity_cost)}"
             f"{NBSP}· {money(settings.electricity_cost_per_hour())}/ч"
         )
-        self.delivery_row.setValue(money(breakdown.delivery_cost))
-        self.other_row.setValue(money(breakdown.other_costs))
-        self.total_value.setText(money(breakdown.total_cost))
+        self.delivery_row.setValue(money(breakdown.total_delivery_cost))
+        self.other_row.setValue(money(breakdown.total_other_costs))
+        self.total_value.setText(money(breakdown.total_batches_cost))
         if batches > 1:
-            self.total_label.setText(
-                f"Итого себестоимость за партию ({quantity}{NBSP}шт)"
-            )
+            self.total_label.setText("Итого себестоимость за все партии")
         else:
             self.total_label.setText(
                 "Итого себестоимость"
@@ -529,17 +527,14 @@ class CalcPage(QWidget):
 
         if breakdown.total_cost > 0:
             cost_parts = []
-            if quantity > 1:
+            if breakdown.total_quantity > 1:
                 cost_parts.append(f"{money(breakdown.unit_cost)} за деталь")
-            if breakdown.plastic_grams > 0:
+            if breakdown.total_plastic_grams > 0:
                 cost_parts.append(f"≈ {money(breakdown.cost_per_gram)} за грамм")
-            if breakdown.hours > 0:
+            if breakdown.total_hours > 0:
                 cost_parts.append(
-                    f"{money(breakdown.cost_per_hour)} за {hours_text(hours)} печати"
-                )
-            if batches > 1:
-                cost_parts.append(
-                    f"{money(breakdown.total_batches_cost)} за все партии"
+                    f"{money(breakdown.cost_per_hour)}"
+                    f" за {hours_text(breakdown.total_hours)} печати"
                 )
             self.cost_hint.setText("  ·  ".join(cost_parts))
         else:
@@ -560,39 +555,30 @@ class CalcPage(QWidget):
             MARKUP_PERCENT if discount_is_percent else MARKUP_CURRENCY,
         )
 
+        total_markup = markup.markup_amount * batches
+        total_discount = discount.discount_amount * batches
         revenue = discount.final_price * batches
         profit = profit_amount(breakdown.total_batches_cost, revenue)
 
-        if batches > 1:
-            self.price_block.label.setText(
-                "Цена для клиента за партию"
-                if quantity <= 1
-                else f"Цена для клиента за партию ({quantity}{NBSP}шт)"
-            )
-            self.markup_row.label.setText("Наценка за партию")
-            self.discount_row.label.setText("Сумма скидки за партию")
-            self.revenue_row.label.setText("Выручка за все партии")
-            self.profit_row.label.setText("Заработок за все партии")
-        else:
-            self.price_block.label.setText(
+        self.price_block.label.setText(
+            "Цена для клиента за все партии"
+            if batches > 1
+            else (
                 "Цена для клиента"
                 if quantity <= 1
                 else f"Цена для клиента за {quantity} шт"
             )
-            self.markup_row.label.setText("Наценка")
-            self.discount_row.label.setText("Сумма скидки")
-            self.revenue_row.label.setText("Выручка")
-            self.profit_row.label.setText("Заработок")
+        )
 
         if breakdown.total_cost > 0:
             unit_price = discount.final_price / quantity
-            self.markup_row.setValue(money(markup.markup_amount))
+            self.markup_row.setValue(money(total_markup))
             self.markup_percent_row.setValue(percent(markup.markup_percent))
             self.margin_row.setValue(
                 percent(margin_percent(breakdown.total_cost, discount.final_price))
             )
             self.discount_row.setValue(
-                money(discount.discount_amount) if discount.discount_amount > 0 else "—"
+                money(total_discount) if total_discount > 0 else "—"
             )
             self.unit_price_row.setValue(money(unit_price))
             self.per_gram_row.setValue(
@@ -606,25 +592,22 @@ class CalcPage(QWidget):
             self.profit_row.setValue(money(profit))
 
             hint_parts = []
-            if quantity > 1:
-                hint_parts.append(f"{quantity} шт · {money(unit_price)} за деталь")
-            if batches > 1:
-                hint_parts.append(f"все партии: {money(revenue)}")
-            cost_word = " партии" if batches > 1 else ""
+            if breakdown.total_quantity > 1:
+                hint_parts.append(
+                    f"{breakdown.total_quantity} шт · {money(unit_price)} за деталь"
+                )
             hint_parts.append(
-                f"себестоимость{cost_word} {money(breakdown.total_cost)}"
+                f"себестоимость {money(breakdown.total_batches_cost)}"
             )
-            if markup.markup_amount > 0:
-                hint_parts.append(f"наценка {money(markup.markup_amount)}")
-            if discount.discount_amount > 0:
+            if total_markup > 0:
+                hint_parts.append(f"наценка {money(total_markup)}")
+            if total_discount > 0:
                 hint_parts.append(
                     f"скидка {percent(discount.discount_percent)}"
-                    f" (−{money(discount.discount_amount)})"
+                    f" (−{money(total_discount)})"
                 )
             hint_parts.append(f"{money(estimate_hourly_price(settings))} за час печати")
-            self.price_block.setValue(
-                money(discount.final_price), "  ·  ".join(hint_parts)
-            )
+            self.price_block.setValue(money(revenue), "  ·  ".join(hint_parts))
         else:
             # Пустой ввод не должен выглядеть как настоящая цена «0,00 ₽».
             for tile in (

@@ -195,13 +195,44 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(rows["Всего деталей"].csv_value, "6")
         self.assertEqual(rows["Пластик на все партии"].csv_value, "720")
         self.assertEqual(rows["Время печати на все партии"].csv_value, "15")
-        self.assertEqual(rows["Итого себестоимость за партию"].csv_value, "1367,50")
-        self.assertEqual(rows["Себестоимость всех партий"].csv_value, "4102,50")
-        price_label = f"Итоговая цена за партию (2{NBSP}шт)"
-        self.assertEqual(rows[price_label].csv_value, "1777,75")
+        self.assertEqual(rows["Пластик"].csv_value, "1080,00")
+        self.assertEqual(rows["Амортизация принтера"].csv_value, "1800,00")
+        self.assertEqual(rows["Электричество"].csv_value, "22,50")
+        self.assertEqual(rows["Доставка"].csv_value, "900,00")
+        self.assertEqual(rows["Прочие расходы"].csv_value, "300,00")
+        self.assertEqual(rows["Итого себестоимость за все партии"].csv_value, "4102,50")
+        self.assertNotIn("Себестоимость всех партий", rows)
+        self.assertNotIn("Итого себестоимость за партию", rows)
+        self.assertEqual(rows["Наценка в рублях"].csv_value, "1230,75")
+        price_label = "Итоговая цена за все партии"
+        self.assertEqual(rows[price_label].csv_value, "5333,25")
         self.assertEqual(rows["Выручка"].csv_value, "5333,25")
         self.assertEqual(rows["Заработок"].csv_value, "1230,75")
         self.assertEqual(rows["Цена за деталь"].csv_value, "888,88")
+        self.assertEqual(rows["Цена за грамм"].csv_value, "7,41")
+
+    def test_batches_multiply_currency_markup_and_discount(self):
+        report = self.make_report(
+            batches=2,
+            markup_value=100.0,
+            markup_mode=MARKUP_CURRENCY,
+            discount_value=100.0,
+            discount_mode=MARKUP_CURRENCY,
+        )
+        rows = self.rows(report)
+
+        self.assertAlmostEqual(report.total_cost, 967.5)
+        self.assertAlmostEqual(report.total_markup, 200.0)
+        self.assertAlmostEqual(report.total_discount, 200.0)
+        self.assertAlmostEqual(report.total_revenue, 967.5)
+        self.assertAlmostEqual(report.profit, 0.0)
+        self.assertEqual(rows["Наценка"].csv_value, "100,00")
+        self.assertEqual(rows["Наценка в рублях"].csv_value, "200,00")
+        self.assertEqual(rows["Скидка"].csv_value, "100,00")
+        self.assertEqual(rows["Сумма скидки"].csv_value, "200,00")
+        self.assertEqual(rows["Итоговая цена за все партии"].csv_value, "967,50")
+        self.assertEqual(rows["Выручка"].csv_value, "967,50")
+        self.assertEqual(rows["Заработок"].csv_value, "0,00")
 
     def test_profit_can_be_negative_with_discount(self):
         report = self.make_report(discount_value=50.0)
