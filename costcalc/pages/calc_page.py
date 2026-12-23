@@ -95,7 +95,7 @@ class CalcPage(QWidget):
 
         subtitle = QLabel(
             "Укажите расход пластика и время печати — себестоимость посчитается сразу. "
-            "Количество деталей и скидка помогут посчитать оптовый заказ."
+            "Количество деталей, доставка, прочие расходы и скидка помогут посчитать оптовый заказ."
         )
         subtitle.setObjectName("pageSubtitle")
         column.add(subtitle)
@@ -191,12 +191,52 @@ class CalcPage(QWidget):
     def _build_cost_card(self) -> Card:
         card = Card("Себестоимость печати")
 
+        expenses_row = QHBoxLayout()
+        self._expenses_row = expenses_row
+        expenses_row.setSpacing(scaled(12))
+
+        delivery_box = QVBoxLayout()
+        delivery_box.setSpacing(scaled(6))
+        delivery_label = QLabel("Доставка")
+        delivery_label.setObjectName("fieldLabel")
+        delivery_box.addWidget(delivery_label)
+        self.delivery_field = AmountField(
+            suffix=f"{NBSP}₽", placeholder="0", max_width=150
+        )
+        self.delivery_field.setToolTip(
+            "Стоимость доставки заказа целиком: не умножается на количество деталей."
+        )
+        self.delivery_field.valueChanged.connect(self._recalculate)
+        delivery_box.addWidget(self.delivery_field)
+        expenses_row.addLayout(delivery_box)
+
+        other_box = QVBoxLayout()
+        other_box.setSpacing(scaled(6))
+        other_label = QLabel("Прочие расходы")
+        other_label.setObjectName("fieldLabel")
+        other_box.addWidget(other_label)
+        self.other_field = AmountField(
+            suffix=f"{NBSP}₽", placeholder="0", max_width=170
+        )
+        self.other_field.setToolTip(
+            "Прочие расходы на заказ целиком: не умножаются на количество деталей."
+        )
+        self.other_field.valueChanged.connect(self._recalculate)
+        other_box.addWidget(self.other_field)
+        expenses_row.addLayout(other_box)
+        expenses_row.addStretch(1)
+        card.add_layout(expenses_row)
+
         self.plastic_row = SummaryRow("Пластик")
         self.printer_row = SummaryRow("Принтер (амортизация)")
         self.power_row = SummaryRow("Электричество")
+        self.delivery_row = SummaryRow("Доставка")
+        self.other_row = SummaryRow("Прочие расходы")
         card.add(self.plastic_row)
         card.add(self.printer_row)
         card.add(self.power_row)
+        card.add(self.delivery_row)
+        card.add(self.other_row)
 
         self.total_panel = QFrame()
         self.total_panel.setObjectName("totalPanel")
@@ -237,11 +277,20 @@ class CalcPage(QWidget):
         self._toggle_row.addStretch(1)
         card.add_layout(self._toggle_row)
 
-        self._discount_row = QHBoxLayout()
-        self._discount_row.setSpacing(scaled(10))
+        discount_box = QVBoxLayout()
+        discount_box.setSpacing(scaled(6))
         discount_label = QLabel("Скидка")
         discount_label.setObjectName("fieldLabel")
-        self._discount_row.addWidget(discount_label)
+        discount_box.addWidget(discount_label)
+        self._discount_row = QHBoxLayout()
+        self._discount_row.setSpacing(scaled(10))
+        self.discount_mode = SegmentedControl(MARKUP_LABELS, current=0)
+        self.discount_mode.setMaxWidth(280)
+        self.discount_mode.setToolTip(
+            "Скидка считается от цены с наценкой и уменьшает итоговую сумму заказа."
+        )
+        self.discount_mode.currentIndexChanged.connect(self._on_discount_mode_changed)
+        self._discount_row.addWidget(self.discount_mode)
         self.discount_field = AmountField(suffix="%", placeholder="0", max_width=150)
         self.discount_field.setToolTip(
             "Скидка считается от цены с наценкой и уменьшает итоговую сумму заказа."
@@ -249,7 +298,8 @@ class CalcPage(QWidget):
         self.discount_field.valueChanged.connect(self._recalculate)
         self._discount_row.addWidget(self.discount_field)
         self._discount_row.addStretch(1)
-        card.add_layout(self._discount_row)
+        discount_box.addLayout(self._discount_row)
+        card.add_layout(discount_box)
 
         self.price_block = PriceBlock()
         card.add(self.price_block)
@@ -257,7 +307,7 @@ class CalcPage(QWidget):
         self.markup_row = MetricTile("Наценка")
         self.markup_percent_row = MetricTile("Наценка, %")
         self.margin_row = MetricTile("Рентабельность")
-        self.discount_row = MetricTile("Скидка")
+        self.discount_row = MetricTile("Сумма скидки")
         self.unit_price_row = MetricTile("Цена за деталь")
         self.per_gram_row = MetricTile("Цена за грамм")
         self._metrics_grid = QGridLayout()
@@ -326,6 +376,7 @@ class CalcPage(QWidget):
         self._quantity_row.setSpacing(scaled(12))
         self._toggle_row.setSpacing(scaled(12))
         self._discount_row.setSpacing(scaled(10))
+        self._expenses_row.setSpacing(scaled(12))
         self._metrics_grid.setHorizontalSpacing(scaled(10))
         self._metrics_grid.setVerticalSpacing(scaled(10))
         self._total_layout.setContentsMargins(
@@ -387,16 +438,30 @@ class CalcPage(QWidget):
         self.markup_field.setPlaceholderText("0")
         self._recalculate()
 
+    def _on_discount_mode_changed(self, index: int) -> None:
+        self.discount_field.setSuffix("%" if index == 0 else f"{NBSP}₽")
+        self.discount_field.setPlaceholderText("0")
+        self._recalculate()
+
     # -- расчёт ----------------------------------------------------------
     def _recalculate(self) -> None:
         settings = self._settings
         grams = self.grams()
         hours = self.hours()
         quantity = self.quantity()
+        delivery_cost = self.delivery_field.value()
+        other_costs = self.other_field.value()
         discount_value = self.discount()
         self._update_grams_hint(grams)
         self._update_quantity_hint(grams, hours)
-        breakdown = calculate(grams, hours, settings, quantity=quantity)
+        breakdown = calculate(
+            grams,
+            hours,
+            settings,
+            quantity=quantity,
+            delivery_cost=delivery_cost,
+            other_costs=other_costs,
+        )
 
         price_per_gram = settings.plastic_price_per_gram()
         self.plastic_row.setValue(
@@ -410,6 +475,8 @@ class CalcPage(QWidget):
             f"{money(breakdown.electricity_cost)}"
             f"{NBSP}· {money(settings.electricity_cost_per_hour())}/ч"
         )
+        self.delivery_row.setValue(money(breakdown.delivery_cost))
+        self.other_row.setValue(money(breakdown.other_costs))
         self.total_value.setText(money(breakdown.total_cost))
         self.total_label.setText(
             "Итого себестоимость"
@@ -421,8 +488,12 @@ class CalcPage(QWidget):
             cost_parts = []
             if quantity > 1:
                 cost_parts.append(f"{money(breakdown.unit_cost)} за деталь")
-            cost_parts.append(f"≈ {money(breakdown.cost_per_gram)} за грамм")
-            cost_parts.append(f"{money(breakdown.cost_per_hour)} за {hours_text(hours)} печати")
+            if breakdown.plastic_grams > 0:
+                cost_parts.append(f"≈ {money(breakdown.cost_per_gram)} за грамм")
+            if breakdown.hours > 0:
+                cost_parts.append(
+                    f"{money(breakdown.cost_per_hour)} за {hours_text(hours)} печати"
+                )
             self.cost_hint.setText("  ·  ".join(cost_parts))
         else:
             self.cost_hint.setText("Введите расход пластика, чтобы увидеть себестоимость.")
@@ -435,7 +506,12 @@ class CalcPage(QWidget):
             MARKUP_PERCENT if is_percent else MARKUP_CURRENCY,
             grams=breakdown.plastic_grams,
         )
-        discount = apply_discount(markup.final_price, discount_value)
+        discount_is_percent = self.discount_mode.currentIndex() == 0
+        discount = apply_discount(
+            markup.final_price,
+            discount_value,
+            MARKUP_PERCENT if discount_is_percent else MARKUP_CURRENCY,
+        )
 
         self.price_block.label.setText(
             "Цена для клиента"
@@ -500,7 +576,12 @@ class CalcPage(QWidget):
             quantity=quantity,
             markup_value=markup_value,
             markup_mode=MARKUP_PERCENT if is_percent else MARKUP_CURRENCY,
-            discount_percent=discount_value,
+            discount_value=discount_value,
+            discount_mode=(
+                MARKUP_PERCENT if discount_is_percent else MARKUP_CURRENCY
+            ),
+            delivery_cost=delivery_cost,
+            other_costs=other_costs,
             settings=settings,
         )
         self.export_button.setEnabled(self._last_report.has_data)
@@ -512,6 +593,8 @@ class CalcPage(QWidget):
         self.grams_field.clear()
         self.hours_field.clear()
         self.minutes_field.clear()
+        self.delivery_field.clear()
+        self.other_field.clear()
         self.markup_field.clear()
         self.discount_field.clear()
         self.quantity_field.setValue(1)
@@ -608,10 +691,18 @@ class CalcPage(QWidget):
         self.hours_field.setValue(state.get("hours", 0.0))
         self.minutes_field.setValue(state.get("minutes", 0.0))
         self.quantity_field.setValue(state.get("quantity", 1) or 1)
+        self.delivery_field.setValue(state.get("delivery_cost", 0.0))
+        self.other_field.setValue(state.get("other_costs", 0.0))
         self.markup_field.setValue(state.get("markup_value", 0.0))
-        self.discount_field.setValue(state.get("discount", 0.0))
+        self.discount_field.setValue(
+            state.get("discount_value", state.get("discount", 0.0))
+        )
         mode = state.get("markup_mode", MARKUP_PERCENT)
         self.markup_mode.setCurrentIndex(1 if mode == MARKUP_CURRENCY else 0)
+        discount_mode = state.get("discount_mode", MARKUP_PERCENT)
+        self.discount_mode.setCurrentIndex(
+            1 if discount_mode == MARKUP_CURRENCY else 0
+        )
         self._loading = False
         self._recalculate()
 
@@ -625,11 +716,16 @@ class CalcPage(QWidget):
                     "hours": self.hours_field.value(),
                     "minutes": self.minutes_field.value(),
                     "quantity": self.quantity(),
+                    "delivery_cost": self.delivery_field.value(),
+                    "other_costs": self.other_field.value(),
                     "markup_value": self.markup_field.value(),
                     "markup_mode": MARKUP_CURRENCY
                     if self.markup_mode.currentIndex() == 1
                     else MARKUP_PERCENT,
-                    "discount": self.discount(),
+                    "discount_value": self.discount(),
+                    "discount_mode": MARKUP_CURRENCY
+                    if self.discount_mode.currentIndex() == 1
+                    else MARKUP_PERCENT,
                     "export_dir": str(self._export_dir),
                 }
             }

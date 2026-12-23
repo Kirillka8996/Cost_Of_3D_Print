@@ -19,6 +19,8 @@ class CostBreakdown:
     plastic_grams: float = 0.0
     hours: float = 0.0
     quantity: int = 1
+    delivery_cost: float = 0.0
+    other_costs: float = 0.0
 
     @property
     def unit_cost(self) -> float:
@@ -65,22 +67,34 @@ def calculate(
     hours: float,
     settings: Settings,
     quantity: int = 1,
+    delivery_cost: float = 0.0,
+    other_costs: float = 0.0,
 ) -> CostBreakdown:
     """Считает себестоимость печати.
 
     Себестоимость складывается из пластика (по весу расхода), амортизации
-    принтера (₽/час) и электричества (мощность в Вт × тариф ₽/кВт·ч × часы).
-    grams и hours задаются на одну деталь, quantity — сколько таких деталей
-    в заказе: расходы умножаются на количество.
+    принтера (₽/час), электричества (мощность в Вт × тариф ₽/кВт·ч × часы),
+    а также доставки и прочих расходов в рублях. grams и hours задаются на
+    одну деталь, quantity — сколько таких деталей в заказе: расходы на печать
+    умножаются на количество, а доставка и прочие расходы задаются на заказ
+    целиком и не умножаются.
     """
     grams = max(0.0, float(grams))
     hours = max(0.0, float(hours))
     quantity = max(1, int(round(float(quantity))))
+    delivery_cost = max(0.0, float(delivery_cost))
+    other_costs = max(0.0, float(other_costs))
 
     plastic_cost = grams * settings.plastic_price_per_gram() * quantity
     amortization_cost = max(0.0, settings.printer_amortization_hour) * hours * quantity
     electricity_cost = settings.electricity_cost_per_hour() * hours * quantity
-    total_cost = plastic_cost + amortization_cost + electricity_cost
+    total_cost = (
+        plastic_cost
+        + amortization_cost
+        + electricity_cost
+        + delivery_cost
+        + other_costs
+    )
 
     return CostBreakdown(
         plastic_cost=plastic_cost,
@@ -90,6 +104,8 @@ def calculate(
         plastic_grams=grams * quantity,
         hours=hours * quantity,
         quantity=quantity,
+        delivery_cost=delivery_cost,
+        other_costs=other_costs,
     )
 
 
@@ -127,14 +143,28 @@ def apply_markup(
     )
 
 
-def apply_discount(price: float, percent: float) -> DiscountResult:
-    """Снижает цену на скидку в процентах.
+def apply_discount(
+    price: float,
+    value: float,
+    mode: str = MARKUP_PERCENT,
+) -> DiscountResult:
+    """Снижает цену на скидку в процентах или в рублях.
 
-    Скидка больше 100 % не применяется: цена не может уйти в минус.
+    В режиме MARKUP_PERCENT скидка задана в процентах и ограничена 100 %.
+    В режиме MARKUP_CURRENCY — в рублях и не больше цены: итог не уходит
+    в минус. В результате discount_percent — всегда фактический процент.
     """
     price = max(0.0, float(price))
-    percent = max(0.0, min(100.0, float(percent)))
-    discount_amount = price * percent / 100.0
+    value = float(value)
+
+    if mode == MARKUP_CURRENCY:
+        discount_amount = min(price, max(0.0, value))
+        percent = (discount_amount / price * 100.0) if price > 0 else 0.0
+    elif mode == MARKUP_PERCENT:
+        percent = max(0.0, min(100.0, value))
+        discount_amount = price * percent / 100.0
+    else:
+        raise ValueError(f"Неизвестный режим скидки: {mode!r}")
 
     return DiscountResult(
         discount_amount=discount_amount,

@@ -82,7 +82,10 @@ class CalcReport:
     quantity: int = 1
     markup_value: float = 0.0
     markup_mode: str = MARKUP_PERCENT
-    discount_percent: float = 0.0
+    discount_value: float = 0.0
+    discount_mode: str = MARKUP_PERCENT
+    delivery_cost: float = 0.0
+    other_costs: float = 0.0
     settings: Settings = field(default_factory=Settings)
     created: datetime = field(default_factory=datetime.now)
 
@@ -91,13 +94,13 @@ class CalcReport:
         object.__setattr__(self, "hours", max(0.0, float(self.hours)))
         object.__setattr__(self, "quantity", max(1, int(round(float(self.quantity)))))
         object.__setattr__(self, "markup_value", max(0.0, float(self.markup_value)))
-        object.__setattr__(
-            self,
-            "discount_percent",
-            max(0.0, min(100.0, float(self.discount_percent))),
-        )
+        object.__setattr__(self, "discount_value", max(0.0, float(self.discount_value)))
+        object.__setattr__(self, "delivery_cost", max(0.0, float(self.delivery_cost)))
+        object.__setattr__(self, "other_costs", max(0.0, float(self.other_costs)))
         if self.markup_mode not in (MARKUP_PERCENT, MARKUP_CURRENCY):
             raise ValueError(f"Неизвестный режим наценки: {self.markup_mode!r}")
+        if self.discount_mode not in (MARKUP_PERCENT, MARKUP_CURRENCY):
+            raise ValueError(f"Неизвестный режим скидки: {self.discount_mode!r}")
 
     @property
     def breakdown(self) -> CostBreakdown:
@@ -106,6 +109,8 @@ class CalcReport:
             self.hours,
             self.settings,
             quantity=self.quantity,
+            delivery_cost=self.delivery_cost,
+            other_costs=self.other_costs,
         )
 
     @property
@@ -120,7 +125,11 @@ class CalcReport:
 
     @property
     def discount(self) -> DiscountResult:
-        return apply_discount(self.markup.final_price, self.discount_percent)
+        return apply_discount(
+            self.markup.final_price,
+            self.discount_value,
+            self.discount_mode,
+        )
 
     @property
     def unit_price(self) -> float:
@@ -225,6 +234,8 @@ def report_sections(report: CalcReport) -> tuple[ReportSection, ...]:
         money_row("Пластик", breakdown.plastic_cost),
         money_row("Амортизация принтера", breakdown.amortization_cost),
         money_row("Электричество", breakdown.electricity_cost),
+        money_row("Доставка", breakdown.delivery_cost),
+        money_row("Прочие расходы", breakdown.other_costs),
         money_row("Итого себестоимость", breakdown.total_cost),
     ]
     if report.quantity > 1:
@@ -236,6 +247,10 @@ def report_sections(report: CalcReport) -> tuple[ReportSection, ...]:
         markup_row = percent_row("Наценка", report.markup_value)
     else:
         markup_row = money_row("Наценка", report.markup_value)
+    if report.discount_mode == MARKUP_PERCENT:
+        discount_row = percent_row("Скидка", report.discount_value)
+    else:
+        discount_row = money_row("Скидка", report.discount_value)
 
     total_label = (
         "Итоговая цена"
@@ -255,7 +270,12 @@ def report_sections(report: CalcReport) -> tuple[ReportSection, ...]:
         markup_row,
         money_row("Наценка в рублях", markup.markup_amount),
         percent_row("Наценка, %", markup.markup_percent),
-        percent_row("Скидка", report.discount_percent),
+        text_row(
+            "Режим скидки",
+            "в процентах" if report.discount_mode == MARKUP_PERCENT else "в рублях",
+        ),
+        discount_row,
+        percent_row("Скидка, %", discount.discount_percent),
         money_row("Сумма скидки", discount.discount_amount),
         money_row(total_label, discount.final_price),
         money_row("Цена за деталь", report.unit_price),

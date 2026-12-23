@@ -53,7 +53,10 @@ class ReportTests(unittest.TestCase):
             "quantity": 1,
             "markup_value": 30.0,
             "markup_mode": MARKUP_PERCENT,
-            "discount_percent": 0.0,
+            "discount_value": 0.0,
+            "discount_mode": MARKUP_PERCENT,
+            "delivery_cost": 0.0,
+            "other_costs": 0.0,
             "settings": self.settings,
             "created": self.created,
         }
@@ -98,7 +101,7 @@ class ReportTests(unittest.TestCase):
         report = self.make_report(
             markup_value=250.0,
             markup_mode=MARKUP_CURRENCY,
-            discount_percent=10.0,
+            discount_value=10.0,
         )
         rows = self.rows(report)
 
@@ -106,15 +109,59 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(rows["Наценка"].display, money(250.0))
         self.assertEqual(rows["Наценка"].unit, "₽")
         self.assertEqual(rows["Итоговая цена"].csv_value, "660,38")
+        self.assertEqual(rows["Режим скидки"].display, "в процентах")
         self.assertEqual(rows["Скидка"].display, percent(10.0))
+        self.assertEqual(rows["Скидка, %"].display, percent(10.0))
         self.assertEqual(rows["Сумма скидки"].csv_value, "73,38")
         self.assertEqual(rows["Цена за деталь"].csv_value, "660,38")
 
     def test_discount_is_clamped(self):
-        report = self.make_report(discount_percent=150.0)
+        report = self.make_report(discount_value=150.0)
 
-        self.assertEqual(report.discount_percent, 100.0)
+        self.assertEqual(report.discount.discount_percent, 100.0)
         self.assertAlmostEqual(report.discount.final_price, 0.0)
+
+    def test_delivery_and_other_costs_in_report(self):
+        report = self.make_report(delivery_cost=300.0, other_costs=100.0)
+        rows = self.rows(report)
+
+        self.assertAlmostEqual(report.breakdown.total_cost, 883.75)
+        self.assertEqual(rows["Доставка"].csv_value, "300,00")
+        self.assertEqual(rows["Доставка"].display, money(300.0))
+        self.assertEqual(rows["Прочие расходы"].csv_value, "100,00")
+        self.assertEqual(rows["Итого себестоимость"].csv_value, "883,75")
+        self.assertEqual(rows["Итоговая цена"].csv_value, "1148,88")
+
+    def test_currency_discount_in_report(self):
+        report = self.make_report(
+            discount_value=100.0,
+            discount_mode=MARKUP_CURRENCY,
+        )
+        rows = self.rows(report)
+
+        self.assertEqual(rows["Режим скидки"].display, "в рублях")
+        self.assertEqual(rows["Скидка"].display, money(100.0))
+        self.assertEqual(rows["Скидка"].unit, "₽")
+        self.assertEqual(rows["Скидка, %"].csv_value, "15,9")
+        self.assertEqual(rows["Сумма скидки"].csv_value, "100,00")
+        self.assertEqual(rows["Итоговая цена"].csv_value, "528,88")
+
+    def test_currency_discount_is_clamped_to_price(self):
+        report = self.make_report(
+            discount_value=1000.0,
+            discount_mode=MARKUP_CURRENCY,
+        )
+        rows = self.rows(report)
+
+        self.assertAlmostEqual(report.discount.discount_amount, 628.875)
+        self.assertAlmostEqual(report.discount.final_price, 0.0)
+        self.assertEqual(rows["Скидка, %"].csv_value, "100,0")
+        self.assertEqual(rows["Сумма скидки"].csv_value, "628,88")
+        self.assertEqual(rows["Итоговая цена"].csv_value, "0,00")
+
+    def test_unknown_discount_mode_is_rejected(self):
+        with self.assertRaises(ValueError):
+            self.make_report(discount_mode="unknown")
 
     def test_has_data_requires_plastic(self):
         self.assertTrue(self.make_report().has_data)
@@ -134,6 +181,9 @@ class ReportTests(unittest.TestCase):
         labels = {item.label for section in sections for item in section.rows}
         self.assertIn("Время печати на деталь", labels)
         self.assertIn("Средний расход пластика", labels)
+        self.assertIn("Доставка", labels)
+        self.assertIn("Прочие расходы", labels)
+        self.assertIn("Режим скидки", labels)
         self.assertIn("Рентабельность", labels)
         self.assertNotIn("Себестоимость детали", labels)
 

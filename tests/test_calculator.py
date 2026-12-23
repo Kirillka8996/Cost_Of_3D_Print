@@ -93,6 +93,43 @@ class CalculateTests(unittest.TestCase):
         self.assertEqual(calculate(10.0, 1.0, self.settings, quantity=-5).quantity, 1)
         self.assertEqual(calculate(10.0, 1.0, self.settings, quantity=2.6).quantity, 3)
 
+    def test_delivery_and_other_costs_add_to_total(self):
+        result = calculate(
+            grams=120.0,
+            hours=2.5,
+            settings=self.settings,
+            delivery_cost=300.0,
+            other_costs=100.0,
+        )
+
+        self.assertAlmostEqual(result.delivery_cost, 300.0)
+        self.assertAlmostEqual(result.other_costs, 100.0)
+        self.assertAlmostEqual(result.total_cost, 883.75)
+        self.assertAlmostEqual(result.cost_per_gram, 883.75 / 120.0)
+        self.assertAlmostEqual(result.cost_per_hour, 883.75 / 2.5)
+
+    def test_delivery_and_other_are_per_order(self):
+        result = calculate(
+            grams=120.0,
+            hours=2.5,
+            settings=self.settings,
+            quantity=3,
+            delivery_cost=300.0,
+            other_costs=100.0,
+        )
+
+        self.assertAlmostEqual(result.delivery_cost, 300.0)
+        self.assertAlmostEqual(result.other_costs, 100.0)
+        self.assertAlmostEqual(result.total_cost, 1451.25 + 400.0)
+        self.assertAlmostEqual(result.unit_cost, (1451.25 + 400.0) / 3)
+
+        clamped = calculate(
+            120.0, 2.5, self.settings, delivery_cost=-50.0, other_costs=-10.0
+        )
+        self.assertEqual(clamped.delivery_cost, 0.0)
+        self.assertEqual(clamped.other_costs, 0.0)
+        self.assertAlmostEqual(clamped.total_cost, 483.75)
+
 
 class MarkupTests(unittest.TestCase):
     def test_percent_markup(self):
@@ -133,6 +170,29 @@ class DiscountTests(unittest.TestCase):
         result = apply_discount(500.0, 150.0)
         self.assertAlmostEqual(result.discount_amount, 500.0)
         self.assertAlmostEqual(result.final_price, 0.0)
+        self.assertAlmostEqual(result.discount_percent, 100.0)
+
+    def test_currency_discount(self):
+        result = apply_discount(1000.0, 150.0, MARKUP_CURRENCY)
+
+        self.assertAlmostEqual(result.discount_amount, 150.0)
+        self.assertAlmostEqual(result.final_price, 850.0)
+        self.assertAlmostEqual(result.discount_percent, 15.0)
+        # отрицательная скидка в рублях не увеличивает цену
+        self.assertAlmostEqual(
+            apply_discount(1000.0, -100.0, MARKUP_CURRENCY).final_price, 1000.0
+        )
+
+    def test_currency_discount_cannot_exceed_price(self):
+        result = apply_discount(500.0, 800.0, MARKUP_CURRENCY)
+
+        self.assertAlmostEqual(result.discount_amount, 500.0)
+        self.assertAlmostEqual(result.final_price, 0.0)
+        self.assertAlmostEqual(result.discount_percent, 100.0)
+
+    def test_unknown_discount_mode(self):
+        with self.assertRaises(ValueError):
+            apply_discount(500.0, 10.0, "nonsense")
 
     def test_margin_percent(self):
         self.assertAlmostEqual(margin_percent(500.0, 900.0), 400.0 / 900.0 * 100.0)

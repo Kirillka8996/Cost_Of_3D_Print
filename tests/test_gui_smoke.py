@@ -79,9 +79,12 @@ class GuiSmokeTests(unittest.TestCase):
         page.hours_field.setValue(2)
         page.minutes_field.setValue(30)
         page.quantity_field.setValue(1)
+        page.delivery_field.setValue(0)
+        page.other_field.setValue(0)
         page.markup_field.setValue(30)
         page.discount_field.setValue(0)
         page.markup_mode.setCurrentIndex(0)
+        page.discount_mode.setCurrentIndex(0)
         self.app.processEvents()
         # сброс калькулятора между тестами, чтобы не мешали остаточные значения
         self.window.calculator_page._buttons["C"].click()
@@ -130,15 +133,131 @@ class GuiSmokeTests(unittest.TestCase):
         self.assertEqual(page.unit_price_row.value.text(), money(565.99))
         self.assertIn("скидка", page.price_block.hint.text())
 
+    def test_delivery_and_other_costs_are_added_per_order(self):
+        page = self.window.calc_page
+        page.delivery_field.setValue(300)
+        page.other_field.setValue(100)
+        self.app.processEvents()
+
+        # 483,75 + 300 + 100 = 883,75 ₽; с наценкой 30 % — 1148,875 ₽
+        self.assertEqual(page.delivery_row.value.text(), money(300.0))
+        self.assertEqual(page.other_row.value.text(), money(100.0))
+        self.assertEqual(page.total_value.text(), money(883.75))
+        self.assertEqual(page.price_block.value.text(), money(1148.88))
+
+        page.quantity_field.setValue(3)
+        self.app.processEvents()
+        # 1451,25 + 400 = 1851,25 ₽ — доставка и прочие не умножаются
+        self.assertEqual(page.total_value.text(), money(1851.25))
+        self.assertIn("617,08", page.cost_hint.text())
+
+    def test_currency_discount_reduces_the_price(self):
+        page = self.window.calc_page
+        page.discount_mode.setCurrentIndex(1)
+        page.discount_field.setValue(100)
+        self.app.processEvents()
+
+        self.assertEqual(page.discount_field.suffix(), "\u00a0₽")
+        self.assertEqual(page.discount_row.label.text(), "Сумма скидки")
+        self.assertEqual(page.discount_row.value.text(), money(100.0))
+        self.assertEqual(page.price_block.value.text(), money(528.88))
+        self.assertIn("15,9%", page.price_block.hint.text())
+
+    def test_currency_discount_is_clamped_to_price(self):
+        page = self.window.calc_page
+        page.discount_mode.setCurrentIndex(1)
+        page.discount_field.setValue(1000)
+        self.app.processEvents()
+
+        self.assertEqual(page.discount_row.value.text(), money(628.88))
+        self.assertEqual(page.price_block.value.text(), money(0.0))
+        self.assertIn("100,0%", page.price_block.hint.text())
+
     def test_quantity_and_discount_are_saved(self):
         page = self.window.calc_page
         page.quantity_field.setValue(4)
-        page.discount_field.setValue(15)
+        page.delivery_field.setValue(300)
+        page.other_field.setValue(100)
+        page.discount_mode.setCurrentIndex(1)
+        page.discount_field.setValue(150)
         self.app.processEvents()
 
         state = self.store.load_state()["calc"]
         self.assertEqual(state["quantity"], 4)
-        self.assertEqual(state["discount"], 15)
+        self.assertEqual(state["delivery_cost"], 300)
+        self.assertEqual(state["other_costs"], 100)
+        self.assertEqual(state["discount_value"], 150)
+        self.assertEqual(state["discount_mode"], "currency")
+
+    def test_reset_clears_delivery_other_and_discount(self):
+        page = self.window.calc_page
+        page.delivery_field.setValue(300)
+        page.other_field.setValue(100)
+        page.discount_field.setValue(10)
+        self.app.processEvents()
+
+        page.reset_button.click()
+        page.reset_button.click()
+        self.app.processEvents()
+
+        self.assertEqual(page.delivery_field.value(), 0.0)
+        self.assertEqual(page.other_field.value(), 0.0)
+        self.assertEqual(page.discount_field.value(), 0.0)
+        self.assertEqual(page.total_value.text(), money(0.0))
+
+    def test_legacy_discount_state_loads_as_percent(self):
+        from costcalc.pages.calc_page import CalcPage
+
+        store = SettingsStore(":memory:")
+        store.save_state(
+            {
+                "calc": {
+                    "grams": 120.0,
+                    "hours": 2.5,
+                    "markup_value": 30.0,
+                    "discount": 10.0,
+                }
+            }
+        )
+        page = CalcPage(store, self.settings)
+        try:
+            self.app.processEvents()
+            self.assertEqual(page.discount_field.value(), 10.0)
+            self.assertEqual(page.discount_mode.currentIndex(), 0)
+            self.assertEqual(page.discount_field.suffix(), "%")
+            self.assertEqual(page.price_block.value.text(), money(565.99))
+        finally:
+            page.deleteLater()
+            store.close()
+
+    def test_saved_delivery_and_discount_state_roundtrip(self):
+        from costcalc.pages.calc_page import CalcPage
+
+        store = SettingsStore(":memory:")
+        source = CalcPage(store, self.settings)
+        source.grams_field.setValue(120)
+        source.hours_field.setValue(2)
+        source.minutes_field.setValue(30)
+        source.markup_field.setValue(30)
+        source.delivery_field.setValue(300)
+        source.other_field.setValue(100)
+        source.discount_mode.setCurrentIndex(1)
+        source.discount_field.setValue(150)
+        self.app.processEvents()
+
+        loaded = CalcPage(store, self.settings)
+        try:
+            self.app.processEvents()
+            self.assertEqual(loaded.delivery_field.value(), 300.0)
+            self.assertEqual(loaded.other_field.value(), 100.0)
+            self.assertEqual(loaded.discount_mode.currentIndex(), 1)
+            self.assertEqual(loaded.discount_field.suffix(), "\u00a0₽")
+            self.assertEqual(loaded.discount_field.value(), 150.0)
+            self.assertEqual(loaded.total_value.text(), money(883.75))
+        finally:
+            loaded.deleteLater()
+            source.deleteLater()
+            store.close()
 
     def test_navigation(self):
         self.window.select_page("settings")
