@@ -25,7 +25,7 @@ from costcalc.export import (  # noqa: E402
     suggested_filename,
     write_report,
 )
-from costcalc.format import money, percent  # noqa: E402
+from costcalc.format import NBSP, money, percent  # noqa: E402
 from costcalc.models import MARKUP_CURRENCY, MARKUP_PERCENT, Settings  # noqa: E402
 
 
@@ -51,6 +51,7 @@ class ReportTests(unittest.TestCase):
             "grams": 120.0,
             "hours": 2.5,
             "quantity": 1,
+            "batches": 1,
             "markup_value": 30.0,
             "markup_mode": MARKUP_PERCENT,
             "discount_value": 0.0,
@@ -163,6 +164,57 @@ class ReportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.make_report(discount_mode="unknown")
 
+    def test_revenue_and_profit_for_single_batch(self):
+        report = self.make_report()
+        rows = self.rows(report)
+
+        self.assertAlmostEqual(report.total_revenue, 628.875)
+        self.assertAlmostEqual(report.total_cost, 483.75)
+        self.assertAlmostEqual(report.profit, 145.125)
+        self.assertEqual(rows["Выручка"].csv_value, "628,88")
+        self.assertEqual(rows["Заработок"].csv_value, "145,13")
+        self.assertEqual(rows["Количество партий"].csv_value, "1")
+
+    def test_batches_multiply_totals_and_report_rows(self):
+        report = self.make_report(
+            quantity=2,
+            batches=3,
+            delivery_cost=300.0,
+            other_costs=100.0,
+        )
+        rows = self.rows(report)
+
+        self.assertAlmostEqual(report.breakdown.total_cost, 1367.5)
+        self.assertAlmostEqual(report.total_cost, 4102.5)
+        self.assertAlmostEqual(report.discount.final_price, 1777.75)
+        self.assertAlmostEqual(report.total_revenue, 5333.25)
+        self.assertAlmostEqual(report.profit, 1230.75)
+
+        self.assertEqual(rows["Количество деталей в партии"].csv_value, "2")
+        self.assertEqual(rows["Количество партий"].csv_value, "3")
+        self.assertEqual(rows["Всего деталей"].csv_value, "6")
+        self.assertEqual(rows["Пластик на все партии"].csv_value, "720")
+        self.assertEqual(rows["Время печати на все партии"].csv_value, "15")
+        self.assertEqual(rows["Итого себестоимость за партию"].csv_value, "1367,50")
+        self.assertEqual(rows["Себестоимость всех партий"].csv_value, "4102,50")
+        price_label = f"Итоговая цена за партию (2{NBSP}шт)"
+        self.assertEqual(rows[price_label].csv_value, "1777,75")
+        self.assertEqual(rows["Выручка"].csv_value, "5333,25")
+        self.assertEqual(rows["Заработок"].csv_value, "1230,75")
+        self.assertEqual(rows["Цена за деталь"].csv_value, "888,88")
+
+    def test_profit_can_be_negative_with_discount(self):
+        report = self.make_report(discount_value=50.0)
+        rows = self.rows(report)
+
+        self.assertLess(report.profit, 0.0)
+        self.assertTrue(rows["Заработок"].csv_value.startswith("-"))
+
+    def test_batches_are_clamped(self):
+        self.assertEqual(self.make_report(batches=0).batches, 1)
+        self.assertEqual(self.make_report(batches=-5).batches, 1)
+        self.assertEqual(self.make_report(batches=2.6).batches, 3)
+
     def test_has_data_requires_plastic(self):
         self.assertTrue(self.make_report().has_data)
         self.assertFalse(self.make_report(grams=0.0).has_data)
@@ -184,6 +236,9 @@ class ReportTests(unittest.TestCase):
         self.assertIn("Доставка", labels)
         self.assertIn("Прочие расходы", labels)
         self.assertIn("Режим скидки", labels)
+        self.assertIn("Количество партий", labels)
+        self.assertIn("Выручка", labels)
+        self.assertIn("Заработок", labels)
         self.assertIn("Рентабельность", labels)
         self.assertNotIn("Себестоимость детали", labels)
 

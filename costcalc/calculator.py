@@ -19,8 +19,29 @@ class CostBreakdown:
     plastic_grams: float = 0.0
     hours: float = 0.0
     quantity: int = 1
+    batches: int = 1
     delivery_cost: float = 0.0
     other_costs: float = 0.0
+
+    @property
+    def total_quantity(self) -> int:
+        """Сколько всего деталей во всех партиях."""
+        return self.quantity * self.batches
+
+    @property
+    def total_batches_cost(self) -> float:
+        """Себестоимость всех партий."""
+        return self.total_cost * self.batches
+
+    @property
+    def total_plastic_grams(self) -> float:
+        """Расход пластика на все партии."""
+        return self.plastic_grams * self.batches
+
+    @property
+    def total_hours(self) -> float:
+        """Время печати всех партий."""
+        return self.hours * self.batches
 
     @property
     def unit_cost(self) -> float:
@@ -69,19 +90,23 @@ def calculate(
     quantity: int = 1,
     delivery_cost: float = 0.0,
     other_costs: float = 0.0,
+    batches: int = 1,
 ) -> CostBreakdown:
     """Считает себестоимость печати.
 
     Себестоимость складывается из пластика (по весу расхода), амортизации
     принтера (₽/час), электричества (мощность в Вт × тариф ₽/кВт·ч × часы),
     а также доставки и прочих расходов в рублях. grams и hours задаются на
-    одну деталь, quantity — сколько таких деталей в заказе: расходы на печать
-    умножаются на количество, а доставка и прочие расходы задаются на заказ
-    целиком и не умножаются.
+    одну деталь, quantity — сколько таких деталей в одной партии: расходы на
+    печать умножаются на количество, а доставка и прочие расходы задаются на
+    партию целиком и не умножаются на детали. batches — количество партий:
+    поля CostBreakdown считаются для одной партии, а итоги по всем партиям
+    доступны через total_batches_cost, total_quantity и другие свойства.
     """
     grams = max(0.0, float(grams))
     hours = max(0.0, float(hours))
     quantity = max(1, int(round(float(quantity))))
+    batches = max(1, int(round(float(batches))))
     delivery_cost = max(0.0, float(delivery_cost))
     other_costs = max(0.0, float(other_costs))
 
@@ -104,6 +129,7 @@ def calculate(
         plastic_grams=grams * quantity,
         hours=hours * quantity,
         quantity=quantity,
+        batches=batches,
         delivery_cost=delivery_cost,
         other_costs=other_costs,
     )
@@ -179,6 +205,15 @@ def margin_percent(cost: float, price: float) -> float:
     if price <= 0:
         return 0.0
     return (price - max(0.0, float(cost))) / price * 100.0
+
+
+def profit_amount(cost: float, price: float) -> float:
+    """Прибыль в рублях: цена минус себестоимость.
+
+    Прибыль может быть отрицательной, если скидка опустила цену ниже
+    себестоимости.
+    """
+    return max(0.0, float(price)) - max(0.0, float(cost))
 
 
 _TOKEN_PATTERN = re.compile(r"\s*(\d+(?:\.\d+)?|[+\-*/xX()%])")

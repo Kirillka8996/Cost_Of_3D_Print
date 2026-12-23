@@ -26,6 +26,7 @@ from ..calculator import (
     estimate_hourly_price,
     estimate_print_hours,
     margin_percent,
+    profit_amount,
 )
 from ..db import SettingsStore
 from ..export import CalcReport, suggested_filename, write_report
@@ -95,7 +96,8 @@ class CalcPage(QWidget):
 
         subtitle = QLabel(
             "Укажите расход пластика и время печати — себестоимость посчитается сразу. "
-            "Количество деталей, доставка, прочие расходы и скидка помогут посчитать оптовый заказ."
+            "Количество деталей, партии, доставка, прочие расходы и скидка помогут "
+            "посчитать оптовый заказ."
         )
         subtitle.setObjectName("pageSubtitle")
         column.add(subtitle)
@@ -122,7 +124,8 @@ class CalcPage(QWidget):
         card = Card(
             "Расход материала и время",
             "Пластик считается по весу расхода, амортизация и электричество — по времени "
-            "печати. Расход и время указывайте на одну деталь — количество их умножит.",
+            "печати. Расход и время указывайте на одну деталь — количество деталей в партии "
+            "и число партий их умножат.",
             action=self.reset_button,
         )
 
@@ -170,22 +173,37 @@ class CalcPage(QWidget):
 
         quantity_box = QVBoxLayout()
         quantity_box.setSpacing(scaled(6))
-        quantity_label = QLabel("Количество деталей")
+        quantity_label = QLabel("Количество деталей в партии")
         quantity_label.setObjectName("fieldLabel")
         quantity_box.addWidget(quantity_label)
         self.quantity_field = AmountField(suffix="шт", placeholder="1", max_width=150)
         self.quantity_field.setToolTip(
-            "Сколько одинаковых деталей в заказе: расход и время умножатся на это число."
+            "Сколько одинаковых деталей в одной партии: расход и время умножатся на это число."
         )
         self.quantity_field.valueChanged.connect(self._recalculate)
         quantity_box.addWidget(self.quantity_field)
         quantity_row.addLayout(quantity_box)
 
+        batches_box = QVBoxLayout()
+        batches_box.setSpacing(scaled(6))
+        batches_label = QLabel("Количество партий")
+        batches_label.setObjectName("fieldLabel")
+        batches_box.addWidget(batches_label)
+        self.batches_field = AmountField(suffix="шт", placeholder="1", max_width=150)
+        self.batches_field.setToolTip(
+            "Сколько одинаковых партий нужно посчитать: доставка и прочие расходы "
+            "указаны на одну партию и тоже умножатся на это число."
+        )
+        self.batches_field.valueChanged.connect(self._recalculate)
+        batches_box.addWidget(self.batches_field)
+        quantity_row.addLayout(batches_box)
+        quantity_row.addStretch(1)
+        card.add_layout(quantity_row)
+
         self.quantity_hint = QLabel("")
         self.quantity_hint.setObjectName("cardHint")
         self.quantity_hint.setWordWrap(True)
-        quantity_row.addWidget(self.quantity_hint, 1, Qt.AlignVCenter)
-        card.add_layout(quantity_row)
+        card.add(self.quantity_hint)
         return card
 
     def _build_cost_card(self) -> Card:
@@ -204,7 +222,8 @@ class CalcPage(QWidget):
             suffix=f"{NBSP}₽", placeholder="0", max_width=150
         )
         self.delivery_field.setToolTip(
-            "Стоимость доставки заказа целиком: не умножается на количество деталей."
+            "Стоимость доставки на одну партию: умножается на количество партий, "
+            "но не на количество деталей."
         )
         self.delivery_field.valueChanged.connect(self._recalculate)
         delivery_box.addWidget(self.delivery_field)
@@ -219,7 +238,8 @@ class CalcPage(QWidget):
             suffix=f"{NBSP}₽", placeholder="0", max_width=170
         )
         self.other_field.setToolTip(
-            "Прочие расходы на заказ целиком: не умножаются на количество деталей."
+            "Прочие расходы на одну партию: умножаются на количество партий, "
+            "но не на количество деталей."
         )
         self.other_field.valueChanged.connect(self._recalculate)
         other_box.addWidget(self.other_field)
@@ -310,6 +330,8 @@ class CalcPage(QWidget):
         self.discount_row = MetricTile("Сумма скидки")
         self.unit_price_row = MetricTile("Цена за деталь")
         self.per_gram_row = MetricTile("Цена за грамм")
+        self.revenue_row = MetricTile("Выручка")
+        self.profit_row = MetricTile("Заработок")
         self._metrics_grid = QGridLayout()
         self._metrics_grid.setHorizontalSpacing(scaled(10))
         self._metrics_grid.setVerticalSpacing(scaled(10))
@@ -319,6 +341,8 @@ class CalcPage(QWidget):
         self._metrics_grid.addWidget(self.discount_row, 1, 1)
         self._metrics_grid.addWidget(self.unit_price_row, 2, 0)
         self._metrics_grid.addWidget(self.per_gram_row, 2, 1)
+        self._metrics_grid.addWidget(self.revenue_row, 3, 0)
+        self._metrics_grid.addWidget(self.profit_row, 3, 1)
         card.add_layout(self._metrics_grid)
         return card
 
@@ -398,22 +422,34 @@ class CalcPage(QWidget):
         return self.hours_field.value() + self.minutes_field.value() / 60.0
 
     def quantity(self) -> int:
-        """Количество деталей в заказе: минимум одна."""
+        """Количество деталей в одной партии: минимум одна."""
         return max(1, int(round(self.quantity_field.value())))
+
+    def batches(self) -> int:
+        """Количество партий: минимум одна."""
+        return max(1, int(round(self.batches_field.value())))
 
     def discount(self) -> float:
         return self.discount_field.value()
 
     def _update_quantity_hint(self, grams: float, hours: float) -> None:
-        """Показывает вес и время всей партии, если деталей больше одной."""
+        """Показывает вес и время партии и всего заказа, если их больше одного."""
         quantity = self.quantity()
-        if quantity <= 1:
-            self.quantity_hint.setText("")
-            return
-        self.quantity_hint.setText(
-            f"Партия: {grams_text(grams * quantity)}"
-            f"  ·  {hours_text(hours * quantity)}"
-        )
+        batches = self.batches()
+        lines = []
+        if quantity > 1 or batches > 1:
+            lines.append(
+                f"Партия: {grams_text(grams * quantity)}"
+                f"  ·  {hours_text(hours * quantity)}"
+            )
+        if batches > 1:
+            total_quantity = quantity * batches
+            lines.append(
+                f"Всего: {total_quantity} шт"
+                f"  ·  {grams_text(grams * total_quantity)}"
+                f"  ·  {hours_text(hours * total_quantity)}"
+            )
+        self.quantity_hint.setText("\n".join(lines))
 
     def _update_grams_hint(self, grams: float) -> None:
         """Показывает оценку времени печати по весу и скорости из настроек."""
@@ -449,6 +485,7 @@ class CalcPage(QWidget):
         grams = self.grams()
         hours = self.hours()
         quantity = self.quantity()
+        batches = self.batches()
         delivery_cost = self.delivery_field.value()
         other_costs = self.other_field.value()
         discount_value = self.discount()
@@ -461,6 +498,7 @@ class CalcPage(QWidget):
             quantity=quantity,
             delivery_cost=delivery_cost,
             other_costs=other_costs,
+            batches=batches,
         )
 
         price_per_gram = settings.plastic_price_per_gram()
@@ -478,11 +516,16 @@ class CalcPage(QWidget):
         self.delivery_row.setValue(money(breakdown.delivery_cost))
         self.other_row.setValue(money(breakdown.other_costs))
         self.total_value.setText(money(breakdown.total_cost))
-        self.total_label.setText(
-            "Итого себестоимость"
-            if quantity <= 1
-            else f"Итого себестоимость за {quantity} шт"
-        )
+        if batches > 1:
+            self.total_label.setText(
+                f"Итого себестоимость за партию ({quantity}{NBSP}шт)"
+            )
+        else:
+            self.total_label.setText(
+                "Итого себестоимость"
+                if quantity <= 1
+                else f"Итого себестоимость за {quantity} шт"
+            )
 
         if breakdown.total_cost > 0:
             cost_parts = []
@@ -493,6 +536,10 @@ class CalcPage(QWidget):
             if breakdown.hours > 0:
                 cost_parts.append(
                     f"{money(breakdown.cost_per_hour)} за {hours_text(hours)} печати"
+                )
+            if batches > 1:
+                cost_parts.append(
+                    f"{money(breakdown.total_batches_cost)} за все партии"
                 )
             self.cost_hint.setText("  ·  ".join(cost_parts))
         else:
@@ -513,11 +560,29 @@ class CalcPage(QWidget):
             MARKUP_PERCENT if discount_is_percent else MARKUP_CURRENCY,
         )
 
-        self.price_block.label.setText(
-            "Цена для клиента"
-            if quantity <= 1
-            else f"Цена для клиента за {quantity} шт"
-        )
+        revenue = discount.final_price * batches
+        profit = profit_amount(breakdown.total_batches_cost, revenue)
+
+        if batches > 1:
+            self.price_block.label.setText(
+                "Цена для клиента за партию"
+                if quantity <= 1
+                else f"Цена для клиента за партию ({quantity}{NBSP}шт)"
+            )
+            self.markup_row.label.setText("Наценка за партию")
+            self.discount_row.label.setText("Сумма скидки за партию")
+            self.revenue_row.label.setText("Выручка за все партии")
+            self.profit_row.label.setText("Заработок за все партии")
+        else:
+            self.price_block.label.setText(
+                "Цена для клиента"
+                if quantity <= 1
+                else f"Цена для клиента за {quantity} шт"
+            )
+            self.markup_row.label.setText("Наценка")
+            self.discount_row.label.setText("Сумма скидки")
+            self.revenue_row.label.setText("Выручка")
+            self.profit_row.label.setText("Заработок")
 
         if breakdown.total_cost > 0:
             unit_price = discount.final_price / quantity
@@ -537,11 +602,18 @@ class CalcPage(QWidget):
                     else 0.0
                 )
             )
+            self.revenue_row.setValue(money(revenue))
+            self.profit_row.setValue(money(profit))
 
             hint_parts = []
             if quantity > 1:
                 hint_parts.append(f"{quantity} шт · {money(unit_price)} за деталь")
-            hint_parts.append(f"себестоимость {money(breakdown.total_cost)}")
+            if batches > 1:
+                hint_parts.append(f"все партии: {money(revenue)}")
+            cost_word = " партии" if batches > 1 else ""
+            hint_parts.append(
+                f"себестоимость{cost_word} {money(breakdown.total_cost)}"
+            )
             if markup.markup_amount > 0:
                 hint_parts.append(f"наценка {money(markup.markup_amount)}")
             if discount.discount_amount > 0:
@@ -562,6 +634,8 @@ class CalcPage(QWidget):
                 self.discount_row,
                 self.unit_price_row,
                 self.per_gram_row,
+                self.revenue_row,
+                self.profit_row,
             ):
                 tile.setValue("—")
             self.price_block.setValue(
@@ -574,6 +648,7 @@ class CalcPage(QWidget):
             grams=grams,
             hours=hours,
             quantity=quantity,
+            batches=batches,
             markup_value=markup_value,
             markup_mode=MARKUP_PERCENT if is_percent else MARKUP_CURRENCY,
             discount_value=discount_value,
@@ -598,6 +673,7 @@ class CalcPage(QWidget):
         self.markup_field.clear()
         self.discount_field.clear()
         self.quantity_field.setValue(1)
+        self.batches_field.setValue(1)
         self._loading = False
         self._recalculate()
 
@@ -691,6 +767,7 @@ class CalcPage(QWidget):
         self.hours_field.setValue(state.get("hours", 0.0))
         self.minutes_field.setValue(state.get("minutes", 0.0))
         self.quantity_field.setValue(state.get("quantity", 1) or 1)
+        self.batches_field.setValue(state.get("batches", 1) or 1)
         self.delivery_field.setValue(state.get("delivery_cost", 0.0))
         self.other_field.setValue(state.get("other_costs", 0.0))
         self.markup_field.setValue(state.get("markup_value", 0.0))
@@ -716,6 +793,7 @@ class CalcPage(QWidget):
                     "hours": self.hours_field.value(),
                     "minutes": self.minutes_field.value(),
                     "quantity": self.quantity(),
+                    "batches": self.batches(),
                     "delivery_cost": self.delivery_field.value(),
                     "other_costs": self.other_field.value(),
                     "markup_value": self.markup_field.value(),

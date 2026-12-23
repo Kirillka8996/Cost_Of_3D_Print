@@ -16,6 +16,7 @@ from costcalc.calculator import (
     estimate_print_hours,
     evaluate_expression,
     margin_percent,
+    profit_amount,
 )
 from costcalc.format import hours_text, money, percent, price_per_gram_text
 from costcalc.models import MARKUP_CURRENCY, MARKUP_PERCENT, Settings, parse_number
@@ -108,7 +109,7 @@ class CalculateTests(unittest.TestCase):
         self.assertAlmostEqual(result.cost_per_gram, 883.75 / 120.0)
         self.assertAlmostEqual(result.cost_per_hour, 883.75 / 2.5)
 
-    def test_delivery_and_other_are_per_order(self):
+    def test_delivery_and_other_are_per_batch(self):
         result = calculate(
             grams=120.0,
             hours=2.5,
@@ -129,6 +130,31 @@ class CalculateTests(unittest.TestCase):
         self.assertEqual(clamped.delivery_cost, 0.0)
         self.assertEqual(clamped.other_costs, 0.0)
         self.assertAlmostEqual(clamped.total_cost, 483.75)
+
+    def test_batches_multiply_costs_and_totals(self):
+        result = calculate(
+            grams=120.0,
+            hours=2.5,
+            settings=self.settings,
+            quantity=2,
+            delivery_cost=300.0,
+            other_costs=100.0,
+            batches=3,
+        )
+
+        self.assertEqual(result.batches, 3)
+        # одна партия: 360 пластик + 600 амортизация + 7,5 электричество + 400 расходы
+        self.assertAlmostEqual(result.total_cost, 1367.5)
+        self.assertAlmostEqual(result.total_batches_cost, 4102.5)
+        self.assertEqual(result.total_quantity, 6)
+        self.assertAlmostEqual(result.total_plastic_grams, 720.0)
+        self.assertAlmostEqual(result.total_hours, 15.0)
+        self.assertAlmostEqual(result.unit_cost, 683.75)
+
+    def test_batches_are_at_least_one(self):
+        self.assertEqual(calculate(10.0, 1.0, self.settings, batches=0).batches, 1)
+        self.assertEqual(calculate(10.0, 1.0, self.settings, batches=-5).batches, 1)
+        self.assertEqual(calculate(10.0, 1.0, self.settings, batches=2.6).batches, 3)
 
 
 class MarkupTests(unittest.TestCase):
@@ -198,6 +224,12 @@ class DiscountTests(unittest.TestCase):
         self.assertAlmostEqual(margin_percent(500.0, 900.0), 400.0 / 900.0 * 100.0)
         self.assertAlmostEqual(margin_percent(500.0, 500.0), 0.0)
         self.assertEqual(margin_percent(500.0, 0.0), 0.0)
+
+    def test_profit_amount(self):
+        self.assertAlmostEqual(profit_amount(483.75, 628.875), 145.125)
+        self.assertAlmostEqual(profit_amount(500.0, 400.0), -100.0)
+        self.assertAlmostEqual(profit_amount(0.0, 250.0), 250.0)
+        self.assertAlmostEqual(profit_amount(250.0, 0.0), -250.0)
 
 
 class SettingsTests(unittest.TestCase):

@@ -23,6 +23,7 @@ from .calculator import (
     calculate,
     estimate_hourly_price,
     margin_percent,
+    profit_amount,
 )
 from .format import NBSP, grams_text, hours_text, money, number, percent
 from .models import MARKUP_CURRENCY, MARKUP_PERCENT, Settings
@@ -37,7 +38,13 @@ SECTION_SETTINGS = "Параметры из настроек"
 SECTION_COST = "Себестоимость"
 SECTION_PRICE = "Цена для клиента"
 
-TOTAL_LABELS = ("Итого себестоимость", "Итоговая цена")
+TOTAL_LABELS = (
+    "Итого себестоимость",
+    "Себестоимость всех партий",
+    "Итоговая цена",
+    "Выручка",
+    "Заработок",
+)
 
 
 def _decimal(value: float, decimals: int = 2) -> str:
@@ -80,6 +87,7 @@ class CalcReport:
     grams: float
     hours: float
     quantity: int = 1
+    batches: int = 1
     markup_value: float = 0.0
     markup_mode: str = MARKUP_PERCENT
     discount_value: float = 0.0
@@ -93,6 +101,7 @@ class CalcReport:
         object.__setattr__(self, "grams", max(0.0, float(self.grams)))
         object.__setattr__(self, "hours", max(0.0, float(self.hours)))
         object.__setattr__(self, "quantity", max(1, int(round(float(self.quantity)))))
+        object.__setattr__(self, "batches", max(1, int(round(float(self.batches)))))
         object.__setattr__(self, "markup_value", max(0.0, float(self.markup_value)))
         object.__setattr__(self, "discount_value", max(0.0, float(self.discount_value)))
         object.__setattr__(self, "delivery_cost", max(0.0, float(self.delivery_cost)))
@@ -111,6 +120,7 @@ class CalcReport:
             quantity=self.quantity,
             delivery_cost=self.delivery_cost,
             other_costs=self.other_costs,
+            batches=self.batches,
         )
 
     @property
@@ -134,6 +144,21 @@ class CalcReport:
     @property
     def unit_price(self) -> float:
         return self.discount.final_price / self.quantity
+
+    @property
+    def total_revenue(self) -> float:
+        """Выручка за все партии."""
+        return self.discount.final_price * self.batches
+
+    @property
+    def total_cost(self) -> float:
+        """Себестоимость всех партий."""
+        return self.breakdown.total_batches_cost
+
+    @property
+    def profit(self) -> float:
+        """Заработок за все партии: выручка минус себестоимость."""
+        return profit_amount(self.total_cost, self.total_revenue)
 
     @property
     def margin(self) -> float:
@@ -187,15 +212,36 @@ def report_sections(report: CalcReport) -> tuple[ReportSection, ...]:
         grams_row("Пластик на деталь", report.grams),
         hours_row("Время печати на деталь", report.hours),
         row(
-            "Количество деталей",
+            "Количество деталей в партии",
             f"{report.quantity}{NBSP}шт",
             str(report.quantity),
+            "шт",
+        ),
+        row(
+            "Количество партий",
+            f"{report.batches}{NBSP}шт",
+            str(report.batches),
             "шт",
         ),
     ]
     if report.quantity > 1:
         input_rows.append(grams_row("Пластик на партию", breakdown.plastic_grams))
         input_rows.append(hours_row("Время печати на партию", breakdown.hours))
+    if report.batches > 1:
+        input_rows.append(
+            row(
+                "Всего деталей",
+                f"{breakdown.total_quantity}{NBSP}шт",
+                str(breakdown.total_quantity),
+                "шт",
+            )
+        )
+        input_rows.append(
+            grams_row("Пластик на все партии", breakdown.total_plastic_grams)
+        )
+        input_rows.append(
+            hours_row("Время печати на все партии", breakdown.total_hours)
+        )
 
     price_per_gram = settings.plastic_price_per_gram()
     cost_per_hour = settings.electricity_cost_per_hour()
@@ -230,14 +276,23 @@ def report_sections(report: CalcReport) -> tuple[ReportSection, ...]:
         )
     )
 
+    cost_total_label = (
+        "Итого себестоимость за партию"
+        if report.batches > 1
+        else "Итого себестоимость"
+    )
     cost_rows = [
         money_row("Пластик", breakdown.plastic_cost),
         money_row("Амортизация принтера", breakdown.amortization_cost),
         money_row("Электричество", breakdown.electricity_cost),
         money_row("Доставка", breakdown.delivery_cost),
         money_row("Прочие расходы", breakdown.other_costs),
-        money_row("Итого себестоимость", breakdown.total_cost),
+        money_row(cost_total_label, breakdown.total_cost),
     ]
+    if report.batches > 1:
+        cost_rows.append(
+            money_row("Себестоимость всех партий", breakdown.total_batches_cost)
+        )
     if report.quantity > 1:
         cost_rows.append(money_row("Себестоимость детали", breakdown.unit_cost))
     cost_rows.append(per_unit_row("Себестоимость грамма", breakdown.cost_per_gram, "г"))
@@ -252,11 +307,18 @@ def report_sections(report: CalcReport) -> tuple[ReportSection, ...]:
     else:
         discount_row = money_row("Скидка", report.discount_value)
 
-    total_label = (
-        "Итоговая цена"
-        if report.quantity <= 1
-        else f"Итоговая цена за {report.quantity}{NBSP}шт"
-    )
+    if report.batches > 1:
+        total_label = (
+            "Итоговая цена за партию"
+            if report.quantity <= 1
+            else f"Итоговая цена за партию ({report.quantity}{NBSP}шт)"
+        )
+    else:
+        total_label = (
+            "Итоговая цена"
+            if report.quantity <= 1
+            else f"Итоговая цена за {report.quantity}{NBSP}шт"
+        )
     price_per_gram_value = (
         discount.final_price / breakdown.plastic_grams
         if breakdown.plastic_grams > 0
@@ -278,6 +340,8 @@ def report_sections(report: CalcReport) -> tuple[ReportSection, ...]:
         percent_row("Скидка, %", discount.discount_percent),
         money_row("Сумма скидки", discount.discount_amount),
         money_row(total_label, discount.final_price),
+        money_row("Выручка", report.total_revenue),
+        money_row("Заработок", report.profit),
         money_row("Цена за деталь", report.unit_price),
         per_unit_row("Цена за грамм", price_per_gram_value, "г"),
         percent_row("Рентабельность", report.margin),
@@ -324,7 +388,9 @@ def report_html(report: CalcReport) -> str:
         parts.append('<table width="100%" cellspacing="0" cellpadding="5">')
         for item in section.rows:
             highlight = highlight_section and (
-                item.label in TOTAL_LABELS or item.label.startswith("Итоговая цена")
+                item.label in TOTAL_LABELS
+                or item.label.startswith("Итоговая цена")
+                or item.label.startswith("Итого себестоимость")
             )
             background = ' bgcolor="#eef4ff"' if highlight else ""
             label = html.escape(item.label)

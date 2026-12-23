@@ -8,8 +8,8 @@
 
 ```bash
 python3 main.py                                        # запуск (main.py сам добавляет корень в sys.path)
-python3 -m unittest discover -s tests                  # все 133 теста, ~14 с, headless
-python3 -m unittest tests.test_calculator              # один модуль: 40/10/19/51/9/4 (calc/db/export/gui/installer/packaging)
+python3 -m unittest discover -s tests                  # все 142 теста, ~14 с, headless
+python3 -m unittest tests.test_calculator              # один модуль: 43/10/23/53/9/4 (calc/db/export/gui/installer/packaging)
 python3 -m unittest tests.test_export                  # экспорт: CSV и PDF
 python3 -m unittest tests.test_db.SomeTests.test_name  # один тест
 python3 tools/build.py                                 # onedir-сборка (PyInstaller)
@@ -65,7 +65,8 @@ python3 tools/build.py --appimage                      # AppImage (нужен ap
   подхватят его сами, миграция не нужна. Состояние вкладки «Расчёт» — таблица `state`,
   ключ `"calc"` (`calc_page.STATE_KEY`), история калькулятора — ключ `"calculator"`
   (`calculator_page.STATE_KEY`). В `state["calc"]` доставка и прочие расходы лежат в
-  `delivery_cost` и `other_costs`, скидка — в `discount_value` и `discount_mode`;
+  `delivery_cost` и `other_costs`, скидка — в `discount_value` и `discount_mode`,
+  количество партий — в `batches` (без ключа читается как 1);
   старый ключ `discount` читается как скидка в процентах.
 - Автосохранение настроек — `QTimer` на 400 мс (`SAVE_DELAY_MS` в `pages/settings_page.py`),
   плюс кнопки «Сохранить сейчас» и «Сбросить».
@@ -98,7 +99,7 @@ python3 tools/build.py --appimage                      # AppImage (нужен ap
 ## Перед сдачей
 
 ```bash
-python3 -m unittest discover -s tests     # ожидается «Ran 133 tests … OK»
+python3 -m unittest discover -s tests     # ожидается «Ran 142 tests … OK»
 QT_QPA_PLATFORM=offscreen COSTOFPRINT_DB_PATH=/tmp/final.db timeout 5 python3 main.py
 ```
 

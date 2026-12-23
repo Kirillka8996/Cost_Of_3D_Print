@@ -79,6 +79,7 @@ class GuiSmokeTests(unittest.TestCase):
         page.hours_field.setValue(2)
         page.minutes_field.setValue(30)
         page.quantity_field.setValue(1)
+        page.batches_field.setValue(1)
         page.delivery_field.setValue(0)
         page.other_field.setValue(0)
         page.markup_field.setValue(30)
@@ -176,6 +177,7 @@ class GuiSmokeTests(unittest.TestCase):
     def test_quantity_and_discount_are_saved(self):
         page = self.window.calc_page
         page.quantity_field.setValue(4)
+        page.batches_field.setValue(3)
         page.delivery_field.setValue(300)
         page.other_field.setValue(100)
         page.discount_mode.setCurrentIndex(1)
@@ -184,13 +186,49 @@ class GuiSmokeTests(unittest.TestCase):
 
         state = self.store.load_state()["calc"]
         self.assertEqual(state["quantity"], 4)
+        self.assertEqual(state["batches"], 3)
         self.assertEqual(state["delivery_cost"], 300)
         self.assertEqual(state["other_costs"], 100)
         self.assertEqual(state["discount_value"], 150)
         self.assertEqual(state["discount_mode"], "currency")
 
+    def test_batches_show_total_revenue_and_profit(self):
+        page = self.window.calc_page
+        page.batches_field.setValue(3)
+        self.app.processEvents()
+
+        # одна партия: 483,75 ₽ себестоимость, 628,875 ₽ цена
+        self.assertEqual(page.total_value.text(), money(483.75))
+        self.assertIn("за партию", page.total_label.text())
+        self.assertIn("за партию", page.price_block.label.text())
+        self.assertEqual(page.price_block.value.text(), money(628.88))
+        self.assertEqual(page.revenue_row.label.text(), "Выручка за все партии")
+        self.assertEqual(page.profit_row.label.text(), "Заработок за все партии")
+        self.assertEqual(page.revenue_row.value.text(), money(1886.63))
+        self.assertEqual(page.profit_row.value.text(), money(435.38))
+        self.assertIn("3 шт", page.quantity_hint.text())
+        self.assertIn("360", page.quantity_hint.text())
+        self.assertIn("1\u00a0451,25", page.cost_hint.text())
+
+    def test_batches_multiply_delivery_and_other_costs(self):
+        page = self.window.calc_page
+        page.batches_field.setValue(3)
+        page.delivery_field.setValue(300)
+        page.other_field.setValue(100)
+        self.app.processEvents()
+
+        # партия: 483,75 + 400 = 883,75 ₽; все партии: 2651,25 ₽
+        self.assertEqual(page.total_value.text(), money(883.75))
+        self.assertEqual(page.delivery_row.value.text(), money(300.0))
+        self.assertEqual(page.other_row.value.text(), money(100.0))
+        self.assertIn("2\u00a0651,25", page.cost_hint.text())
+        # цена партии: 883,75 × 1,3 = 1148,875 ₽; выручка: × 3 = 3446,625 ₽
+        self.assertEqual(page.revenue_row.value.text(), money(3446.63))
+        self.assertEqual(page.profit_row.value.text(), money(795.38))
+
     def test_reset_clears_delivery_other_and_discount(self):
         page = self.window.calc_page
+        page.batches_field.setValue(3)
         page.delivery_field.setValue(300)
         page.other_field.setValue(100)
         page.discount_field.setValue(10)
@@ -203,6 +241,7 @@ class GuiSmokeTests(unittest.TestCase):
         self.assertEqual(page.delivery_field.value(), 0.0)
         self.assertEqual(page.other_field.value(), 0.0)
         self.assertEqual(page.discount_field.value(), 0.0)
+        self.assertEqual(page.batches(), 1)
         self.assertEqual(page.total_value.text(), money(0.0))
 
     def test_legacy_discount_state_loads_as_percent(self):
@@ -225,6 +264,7 @@ class GuiSmokeTests(unittest.TestCase):
             self.assertEqual(page.discount_field.value(), 10.0)
             self.assertEqual(page.discount_mode.currentIndex(), 0)
             self.assertEqual(page.discount_field.suffix(), "%")
+            self.assertEqual(page.batches(), 1)
             self.assertEqual(page.price_block.value.text(), money(565.99))
         finally:
             page.deleteLater()
@@ -239,6 +279,7 @@ class GuiSmokeTests(unittest.TestCase):
         source.hours_field.setValue(2)
         source.minutes_field.setValue(30)
         source.markup_field.setValue(30)
+        source.batches_field.setValue(2)
         source.delivery_field.setValue(300)
         source.other_field.setValue(100)
         source.discount_mode.setCurrentIndex(1)
@@ -250,10 +291,13 @@ class GuiSmokeTests(unittest.TestCase):
             self.app.processEvents()
             self.assertEqual(loaded.delivery_field.value(), 300.0)
             self.assertEqual(loaded.other_field.value(), 100.0)
+            self.assertEqual(loaded.batches(), 2)
             self.assertEqual(loaded.discount_mode.currentIndex(), 1)
             self.assertEqual(loaded.discount_field.suffix(), "\u00a0₽")
             self.assertEqual(loaded.discount_field.value(), 150.0)
             self.assertEqual(loaded.total_value.text(), money(883.75))
+            self.assertEqual(loaded.revenue_row.label.text(), "Выручка за все партии")
+            self.assertEqual(loaded.revenue_row.value.text(), money(1997.75))
         finally:
             loaded.deleteLater()
             source.deleteLater()
@@ -820,6 +864,8 @@ class GuiSmokeTests(unittest.TestCase):
 
         self.assertIn("Итого себестоимость", text)
         self.assertIn("483,75", text)
+        self.assertIn("Выручка", text)
+        self.assertIn("Заработок", text)
         self.assertIn("Сохранено", page.export_status.text())
         self.assertEqual(page.export_status.toolTip(), str(target))
 
